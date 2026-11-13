@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
-  User,
   CheckCircle2,
 } from 'lucide-react';
 import { FitnessGoal, FitnessProfile, ExperienceLevel, WorkoutLocation } from '../types';
@@ -19,10 +18,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onClose,
   onSave,
 }) => {
-  if (!isOpen) return null;
-
   const [formData, setFormData] = useState<FitnessProfile>({ ...profile });
   const [showSavedFeedback, setShowSavedFeedback] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setFormData({ ...profile });
+      setShowSavedFeedback(false);
+    }
+  }, [isOpen, profile]);
+
+  if (!isOpen) return null;
 
   const goals: { id: FitnessGoal; label: string }[] = [
     { id: 'general_fitness', label: 'General Fitness & Longevity' },
@@ -39,13 +45,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     { id: 'advanced', label: 'Advanced (3+ years)' },
   ];
 
+  const workoutLocations: { id: WorkoutLocation; label: string }[] = [
+    { id: 'commercial_gym', label: 'Commercial Gym' },
+    { id: 'home', label: 'Home / Living Room' },
+    { id: 'outdoors', label: 'Outdoors / Park' },
+    { id: 'hybrid', label: 'Hybrid (Gym & Home)' },
+  ];
+
   const equipmentList = [
     'Bodyweight',
+    'Yoga Mat',
     'Dumbbells',
     'Barbell & Plates',
     'Resistance Bands',
     'Kettlebells',
     'Pull-up Bar',
+    'Weight Bench',
     'Squat Rack',
     'Cardio Machines',
     'Commercial Gym',
@@ -73,7 +88,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     setTimeout(() => {
       setShowSavedFeedback(false);
       onClose();
-    }, 800);
+    }, 600);
   };
 
   return (
@@ -90,8 +105,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-[#838e85] hover:bg-[#f4efe4] hover:text-[#19211c] transition-colors"
+            className="rounded-lg p-1.5 text-[#838e85] hover:bg-[#f4efe4] hover:text-[#19211c] transition-colors"
+            aria-label="Close modal"
           >
             <X className="h-5 w-5" />
           </button>
@@ -125,19 +142,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
           </div>
 
-          {/* Experience Level & Frequency */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Experience Level, Frequency & Location */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="text-xs font-semibold text-[#19211c] block mb-1">
                 Experience Level
               </label>
               <select
-                value={formData.experienceLevel}
+                value={formData.experienceLevel || ''}
                 onChange={(e) =>
                   setFormData({ ...formData, experienceLevel: e.target.value as ExperienceLevel })
                 }
                 className="w-full rounded-xl border border-[#d9d0bf] bg-[#ffffff] p-2.5 text-xs text-[#19211c] focus:border-[#1f4d36] focus:outline-none"
               >
+                <option value="">Not specified</option>
                 {experienceLevels.map((lvl) => (
                   <option key={lvl.id} value={lvl.id}>
                     {lvl.label}
@@ -162,6 +180,25 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <option value={4}>4 Days / Week</option>
                 <option value={5}>5 Days / Week</option>
                 <option value={6}>6 Days / Week</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-[#19211c] block mb-1">
+                Workout Location
+              </label>
+              <select
+                value={formData.workoutLocation || 'commercial_gym'}
+                onChange={(e) =>
+                  setFormData({ ...formData, workoutLocation: e.target.value as WorkoutLocation })
+                }
+                className="w-full rounded-xl border border-[#d9d0bf] bg-[#ffffff] p-2.5 text-xs text-[#19211c] focus:border-[#1f4d36] focus:outline-none"
+              >
+                {workoutLocations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -209,7 +246,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
 
           {/* Modal Actions */}
-          <div className="flex items-center justify-between border-t border-[#f4efe4] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#f4efe4] pt-4">
             <span className="text-[11px] text-[#838e85]">
               Changes auto-update active routine programming
             </span>

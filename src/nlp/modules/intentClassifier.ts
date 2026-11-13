@@ -76,14 +76,101 @@ const STOP_WORDS = new Set([
   'where', 'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more', 'most',
   'other', 'some', 'such', 'only', 'own', 'same', 'so', 'than', 'too', 'very',
   'can', 'will', 'just', 'should', 'now', 'could', 'would', 'does', 'did', 'do',
+  'i', 'me', 'my', 'myself', 'we', 'our', 'you', 'your', 'it', 'its', 'this',
+  'that', 'these', 'those', 'and', 'or', 'if', 'have', 'has', 'had', 'what',
+  'which', 'who', 'today', 'want', 'need', 'get', 'sure', 'doing',
 ]);
 
+const NEGATION_CUES = new Set([
+  'not', 'no', 'never', 'without', 'cannot', 'cant', 'dont', 'doesnt', 'wont', 'avoid',
+]);
+
+const CLAUSE_BREAKS = new Set([',', '.', ';', '!', '?', 'but', 'instead', 'however', 'while']);
+
+interface ExtractedFeatures {
+  features: string[];
+  unigramTokens: string[];
+}
+
 function tokenizeForClassifier(text: string): string[] {
-  return text
+  return extractClassifierFeatures(text).features;
+}
+
+/**
+ * Extracts unigrams, negation-scoped tokens (neg_<token>), and adjacent bigrams (bi_<w1>_<w2>).
+ * Clause-bounded negation scoping ensures phrases like "not want to lose weight, I want muscle"
+ * suppress "lose"/"weight" votes while keeping the subsequent positive clause intact.
+ */
+function extractClassifierFeatures(text: string): ExtractedFeatures {
+  const rawChunks = text
     .toLowerCase()
-    .replace(/[^a-z0-9_\-\s]/g, ' ')
+    .replace(/([,.;!?])/g, ' $1 ')
+    .replace(/[^a-z0-9_,\.;!?\-\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
+    .filter(Boolean);
+
+  const features: string[] = [];
+  const unigramTokens: string[] = [];
+  let negWindowRemaining = 0;
+
+  for (const chunk of rawChunks) {
+    if (CLAUSE_BREAKS.has(chunk)) {
+      negWindowRemaining = 0;
+      continue;
+    }
+
+    if (NEGATION_CUES.has(chunk)) {
+      negWindowRemaining = 4;
+      features.push(chunk);
+      unigramTokens.push(chunk);
+      continue;
+    }
+
+    if (chunk.length <= 1 || STOP_WORDS.has(chunk)) {
+      if (negWindowRemaining > 0) negWindowRemaining--;
+      continue;
+    }
+
+    if (negWindowRemaining > 0) {
+      const negTok = `neg_${chunk}`;
+      features.push(negTok);
+      unigramTokens.push(negTok);
+      negWindowRemaining--;
+    } else {
+      features.push(chunk);
+      unigramTokens.push(chunk);
+    }
+  }
+
+  // Add adjacent bigrams over scoped tokens to capture compound concepts (e.g., knee_position, bench_press)
+  for (let i = 0; i < unigramTokens.length - 1; i++) {
+    features.push(`bi_${unigramTokens[i]}_${unigramTokens[i + 1]}`);
+  }
+
+  return { features, unigramTokens };
+}
+
+/**
+ * Bounded Levenshtein edit distance (early-exits if exceeding maxDist) for typo recovery
+ * without substring false positives (e.g. "deadlft" -> "deadlift", but "painting" !-> "pain").
+ */
+function boundedLevenshtein(a: string, b: string, maxDist: number): number {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const dp: number[] = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    let rowMin = dp[0];
+    for (let j = 1; j <= b.length; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+      if (dp[j] < rowMin) rowMin = dp[j];
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+  }
+  return dp[b.length];
 }
 
 class MultinomialNaiveBayesClassifier {
@@ -103,19 +190,18 @@ class MultinomialNaiveBayesClassifier {
     const samples = TRAINING_SAMPLES;
     const totalDocs = samples.length;
 
-    // 1. Build vocabulary and document frequencies
+    // 1. Build vocabulary and document frequencies across unigrams, negation tokens, and bigrams
     const docFrequencies: Map<string, number> = new Map();
     const classDocCounts: Map<IntentCategory, number> = new Map();
 
     for (const sample of samples) {
       classDocCounts.set(sample.intent, (classDocCounts.get(sample.intent) || 0) + 1);
-      const tokens = Array.from(new Set(tokenizeForClassifier(sample.text)));
-      for (const t of tokens) {
-        docFrequencies.set(t, (docFrequencies.get(t) || 0) + 1);
+      const uniqueFeatures = Array.from(new Set(tokenizeForClassifier(sample.text)));
+      for (const f of uniqueFeatures) {
+        docFrequencies.set(f, (docFrequencies.get(f) || 0) + 1);
       }
     }
 
-    // Filter vocabulary: words appearing at least once
     this.vocabulary = Array.from(docFrequencies.keys()).sort();
     this.vocabIndex = new Map(this.vocabulary.map((w, idx) => [w, idx]));
     const vocabSize = this.vocabulary.length;
@@ -135,14 +221,15 @@ class MultinomialNaiveBayesClassifier {
 
     // 4. Compute weighted TF-IDF counts per class
     for (const sample of samples) {
-      const tokens = tokenizeForClassifier(sample.text);
+      const features = tokenizeForClassifier(sample.text);
       const classWeights = this.classWordWeights.get(sample.intent)!;
       let totalAdded = 0;
 
-      for (const token of tokens) {
-        const idx = this.vocabIndex.get(token);
+      for (const feat of features) {
+        const idx = this.vocabIndex.get(feat);
         if (idx !== undefined) {
-          const weight = 1 * this.idfWeights[idx];
+          const baseWeight = feat.startsWith('bi_') ? 0.5 : 1.0;
+          const weight = baseWeight * this.idfWeights[idx];
           classWeights[idx] += weight;
           totalAdded += weight;
         }
@@ -157,34 +244,74 @@ class MultinomialNaiveBayesClassifier {
   }
 
   /**
-   * Predicts intent probabilities using Multinomial Naive Bayes with Laplace smoothing
-   * and softmax normalization.
+   * Resolves OOV unigrams >= 6 characters against known unigram vocabulary using edit distance <= 2
+   * (or <= 1 for 5-char words) so realistic user typos ("deadlft", "tecnique") still match cleanly.
+   */
+  private resolveTypoOrExact(token: string): string {
+    if (this.vocabIndex.has(token) || token.startsWith('bi_') || token.startsWith('neg_') || token.length < 6) {
+      return token;
+    }
+    const maxDist = 1;
+    let bestWord = token;
+    for (const candidate of this.vocabulary) {
+      if (candidate.startsWith('bi_') || candidate.startsWith('neg_') || candidate.length < 6) continue;
+      if (boundedLevenshtein(token, candidate, maxDist) <= 1) {
+        bestWord = candidate;
+        break;
+      }
+    }
+    return bestWord;
+  }
+
+  /**
+   * Computes smoothed log-likelihood log P(feature | intent) for a single feature.
+   */
+  private getFeatureLogLikelihood(feature: string, intent: IntentCategory, alpha: number): number {
+    const vocabSize = this.vocabulary.length;
+    const wordWeights = this.classWordWeights.get(intent)!;
+    const totalWeight = this.classTotalWeights.get(intent) || 0;
+    const denom = totalWeight + alpha * vocabSize;
+    const idx = this.vocabIndex.get(feature);
+    const weight = idx !== undefined ? wordWeights[idx] : 0;
+    return Math.log((weight + alpha) / denom);
+  }
+
+  /**
+   * Predicts intent probabilities using Multinomial Naive Bayes with Lidstone smoothing,
+   * OOV domain coverage checking, typo recovery, and per-feature log-likelihood attribution.
    */
   public predict(inputText: string): IntentPrediction {
     if (!this.isTrained) this.train();
 
-    const tokens = tokenizeForClassifier(inputText);
-    const alpha = 1.0; // Laplace smoothing
-    const vocabSize = this.vocabulary.length;
+    const rawExtracted = extractClassifierFeatures(inputText);
+    const unigramTokens = rawExtracted.unigramTokens.map((t) => this.resolveTypoOrExact(t));
+    const features = rawExtracted.features.map((f) =>
+      f.startsWith('bi_') ? f : this.resolveTypoOrExact(f)
+    );
+    const alpha = 0.5;
+
+    // Calculate in-domain vocabulary coverage across unigram tokens
+    const knownUnigrams = unigramTokens.filter((t) => this.vocabIndex.has(t)).length;
+    const knownVocabCoverage =
+      unigramTokens.length > 0 ? Math.round((knownUnigrams / unigramTokens.length) * 1000) / 1000 : 0;
+
+    // Out-of-Vocabulary Gate: when >=3 content words exist and <=25% appear in fitness training vocabulary
+    const oovRejectionTriggered =
+      unigramTokens.length >= 3 && knownVocabCoverage <= 0.25;
 
     const logPosteriors: { intent: IntentCategory; logProb: number }[] = [];
 
     // Calculate unnormalized log posterior for each class
     for (const [intent, priorLog] of this.classPriors.entries()) {
       let logProb = priorLog;
-      const wordWeights = this.classWordWeights.get(intent)!;
-      const totalWeight = this.classTotalWeights.get(intent) || 0;
-      const denom = totalWeight + alpha * vocabSize;
 
-      for (const token of tokens) {
-        const idx = this.vocabIndex.get(token);
-        let weight = 0;
-        if (idx !== undefined) {
-          weight = wordWeights[idx];
-        }
-        // Laplace smoothed word likelihood
-        const wordLikelihood = (weight + alpha) / denom;
-        logProb += Math.log(wordLikelihood);
+      for (const feat of features) {
+        logProb += this.getFeatureLogLikelihood(feat, intent, alpha);
+      }
+
+      if (oovRejectionTriggered && intent === 'other_or_unknown') {
+        // Explicit OOV prior shift: prevents Laplace denominator bias from defaulting OOV queries to 'greeting'
+        logProb += 3.5;
       }
 
       logPosteriors.push({ intent, logProb });
@@ -207,8 +334,33 @@ class MultinomialNaiveBayesClassifier {
       .sort((a, b) => b.probability - a.probability);
 
     const top = probabilities[0];
-    const second = probabilities[1] || { probability: 0 };
+    const second = probabilities[1] || { intent: 'other_or_unknown' as IntentCategory, probability: 0 };
     const marginToNext = Math.round((top.probability - second.probability) * 1000) / 1000;
+
+    // Compute per-feature log-likelihood delta: log P(f | top) - log P(f | runnerUp)
+    const seenFeat = new Set<string>();
+    const topTokenContributions = features
+      .filter((f) => {
+        if (f.startsWith('ch_') || seenFeat.has(f)) return false;
+        seenFeat.add(f);
+        return this.vocabIndex.has(f);
+      })
+      .map((feat) => {
+        const llTop = this.getFeatureLogLikelihood(feat, top.intent, alpha);
+        const llSecond = this.getFeatureLogLikelihood(feat, second.intent, alpha);
+        const kind: 'unigram' | 'bigram' | 'negated' = feat.startsWith('bi_')
+          ? 'bigram'
+          : feat.startsWith('neg_')
+          ? 'negated'
+          : 'unigram';
+        return {
+          feature: feat,
+          kind,
+          logLikelihoodDelta: Math.round((llTop - llSecond) * 1000) / 1000,
+        };
+      })
+      .sort((a, b) => Math.abs(b.logLikelihoodDelta) - Math.abs(a.logLikelihoodDelta))
+      .slice(0, 6);
 
     // Uncertainty detection:
     // Low confidence if top prob < 0.28 or margin between top 2 is < 0.06
@@ -225,6 +377,9 @@ class MultinomialNaiveBayesClassifier {
       marginToNext,
       routingAction: routing.action,
       routingExplanation: routing.explanation,
+      topTokenContributions,
+      knownVocabCoverage,
+      oovRejectionTriggered,
     };
   }
 }

@@ -68,9 +68,13 @@ export function extractStructuredSlots(
         provenance.frequency_per_week = 'ner_standard';
       }
     } else if (entity.category === 'duration_time') {
-      const match = entity.text.match(/(\d+)\s*(?:min|mins|minutes?)/i);
-      if (match) {
-        session_duration_minutes = parseInt(match[1], 10);
+      const hourMatch = entity.text.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)/i);
+      const minMatch = entity.text.match(/(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)/i);
+      if (hourMatch) {
+        session_duration_minutes = Math.round(parseFloat(hourMatch[1]) * 60);
+        provenance.session_duration_minutes = 'ner_standard';
+      } else if (minMatch) {
+        session_duration_minutes = Math.round(parseFloat(minMatch[1]));
         provenance.session_duration_minutes = 'ner_standard';
       }
     }
@@ -85,11 +89,15 @@ export function extractStructuredSlots(
     }
   }
 
-  // 3. Fallback to duration patterns like "45 min", "30-minute"
+  // 3. Fallback to duration patterns like "45 min", "30-minute", "1 hour"
   if (session_duration_minutes === null) {
-    const durMatch = text.match(/\b(\d+)\s*[- ]?(?:min|minute|minutes)\b/i);
-    if (durMatch) {
-      session_duration_minutes = parseInt(durMatch[1], 10);
+    const minMatch = text.match(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:min|mins|minute|minutes)\b/i);
+    const hourMatch = text.match(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:hour|hours|hr|hrs)\b/i);
+    if (minMatch) {
+      session_duration_minutes = Math.round(parseFloat(minMatch[1]));
+      provenance.session_duration_minutes = 'ner_standard';
+    } else if (hourMatch) {
+      session_duration_minutes = Math.round(parseFloat(hourMatch[1]) * 60);
       provenance.session_duration_minutes = 'ner_standard';
     }
   }

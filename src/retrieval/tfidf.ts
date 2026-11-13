@@ -29,6 +29,15 @@ export interface PassageVector {
   norm: number; // Euclidean L2 norm
 }
 
+export interface TfIdfSnapshot {
+  totalPassages: number;
+  totalDocuments: number;
+  docFrequencies: Record<string, number>;
+  idfWeights: Record<string, number>;
+  passageVectors: Record<string, { norm: number; weights: Record<string, number> }>;
+  generatedAt: string;
+}
+
 export class TfIdfCorpusIndex {
   private vocabulary: Set<string> = new Set();
   private docFrequencies: Map<string, number> = new Map();
@@ -42,6 +51,46 @@ export class TfIdfCorpusIndex {
     if (passages && passages.length > 0) {
       this.buildIndex(passages);
     }
+  }
+
+  /**
+   * Hydrates a pre-computed TF-IDF corpus snapshot directly without re-tokenizing built-in documents.
+   */
+  public importSnapshot(snapshot: TfIdfSnapshot, passages: PassageItem[]): void {
+    this.vocabulary.clear();
+    this.docFrequencies.clear();
+    this.idfWeights.clear();
+    this.passageVectors.clear();
+
+    const passageMap = new Map<string, PassageItem>();
+    for (const p of passages) {
+      passageMap.set(p.id, p);
+    }
+
+    for (const [term, df] of Object.entries(snapshot.docFrequencies)) {
+      this.vocabulary.add(term);
+      this.docFrequencies.set(term, df);
+    }
+
+    for (const [term, idf] of Object.entries(snapshot.idfWeights)) {
+      this.idfWeights.set(term, idf);
+    }
+
+    for (const [passageId, vecData] of Object.entries(snapshot.passageVectors)) {
+      const passage = passageMap.get(passageId);
+      if (!passage) continue;
+      const termWeights = new Map<string, number>(Object.entries(vecData.weights));
+      this.passageVectors.set(passageId, {
+        passageId,
+        passage,
+        termWeights,
+        norm: vecData.norm,
+      });
+    }
+
+    this.totalPassages = passages.length;
+    this.totalDocuments = new Set(passages.map((p) => p.docId)).size;
+    this.lastIndexedAt = snapshot.generatedAt || new Date().toISOString();
   }
 
   /**

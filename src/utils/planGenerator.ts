@@ -278,7 +278,7 @@ export function filterSafeExercises(
       if (r === 'barbell' && (normEquip.includes('barbell') || hasGym)) return true;
       if (r === 'resistance bands' && (hasBands || hasGym)) return true;
       if (r.includes('pull-up') && (hasPullup || hasGym)) return true;
-      if (r === 'bench' && (normEquip.includes('bench') || hasGym)) return true;
+      if (r === 'bench' && (normEquip.some((e) => e.includes('bench')) || hasGym)) return true;
       if (r === 'kettlebells' && (normEquip.includes('kettlebells') || hasDumbbells || hasGym)) return true;
       return false;
     });
@@ -895,3 +895,241 @@ export function buildRecommendationTrace(
     recoveryNote: 'Inter-session recovery prioritizes 48-72h between overlapping muscle stimulus, supported by 7-9 hours individualized restorative sleep.',
   };
 }
+
+export interface CoachSuggestedPlanInput {
+  title?: string;
+  description?: string;
+  daysPerWeek?: number;
+  sessions?: Array<{
+    dayNumber?: number;
+    dayName?: string;
+    focus?: string;
+    estimatedDurationMinutes?: number;
+    warmUp?: string[];
+    coolDown?: string[];
+    exercises?: Array<{
+      name?: string;
+      purpose?: string;
+      sets?: number;
+      repsOrDuration?: string;
+      restBetweenSets?: string;
+      equipment?: string;
+      techniqueReminders?: string;
+      modification?: string;
+      targetMuscles?: string[];
+    }>;
+  }>;
+}
+
+/**
+ * Fallback parser that extracts structured WorkoutSessions from coach markdown
+ * if the hidden JSON sync block was omitted by the model.
+ */
+export function parseCoachMarkdownToSessions(
+  markdown: string,
+  profile: FitnessProfile
+): WorkoutSession[] {
+  const lines = markdown.split(/\r?\n/);
+  const sessions: WorkoutSession[] = [];
+  let currentDay: { dayName: string; focus: string; exercises: ExerciseItem[] } | null = null;
+
+  const dayHeadingRegex =
+    /^(?:#{1,4}\s*|\*\*\s*)((?:Day|Session|Workout)\s*\d+[^*\n]*|Full[- ]Body[^*\n]*|Upper Body[^*\n]*|Lower Body[^*\n]*|Push Day[^*\n]*|Pull Day[^*\n]*|Leg Day[^*\n]*)(?:\*\*)?:?\s*$/i;
+  const exerciseLineRegex =
+    /^(?:\d+[.)]\s*|\*\s+|-\s+)\*{0,2}([A-Za-z][A-Za-z0-9\s/()'&+-]{2,65}?)\*{0,2}(?:\s*[:\-–—]\s*(.+))?$/;
+
+  const flushDay = () => {
+    if (currentDay && currentDay.exercises.length > 0) {
+      const dayIndex = sessions.length + 1;
+      sessions.push({
+        id: `coach-day-${dayIndex}-${Date.now()}`,
+        dayNumber: dayIndex,
+        dayName: currentDay.dayName,
+        focus: currentDay.focus || 'Coach-recommended training session',
+        estimatedDurationMinutes: profile.sessionDurationMinutes || 45,
+        warmUp: ['3–5 minutes light dynamic warm-up tailored to the session'],
+        exercises: currentDay.exercises,
+        coolDown: ['2–3 minutes slow breathing and targeted stretching'],
+      });
+    }
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    const dayMatch = trimmed.match(dayHeadingRegex);
+    if (dayMatch) {
+      flushDay();
+      const rawTitle = dayMatch[1].replace(/\*+/g, '').trim();
+      const parts = rawTitle.split(/[:\-–—]/);
+      currentDay = {
+        dayName: rawTitle,
+        focus: parts.length > 1 ? parts.slice(1).join(' ').trim() : rawTitle,
+        exercises: [],
+      };
+      continue;
+    }
+
+    const exMatch = trimmed.match(exerciseLineRegex);
+    if (exMatch) {
+      const candidateName = exMatch[1].trim();
+      const detail = (exMatch[2] || '').trim();
+      // Only treat as an exercise if detail mentions sets, reps, seconds, minutes, rest, or holds
+      const looksLikeExercise =
+        /\b(\d+\s*(?:sets?|x|×|reps?|sec(?:onds?)?|min(?:utes?)?)|rest|rir|rpe)\b/i.test(
+          detail
+        ) || (currentDay !== null && /\b(\d+\s*[-–x×]\s*\d+|\d+\s*sets?)\b/i.test(trimmed));
+
+      if (looksLikeExercise) {
+        if (!currentDay) {
+          currentDay = {
+            dayName: 'Day 1: Coach Recommended Workout',
+            focus: 'Coach-recommended exercise session',
+            exercises: [],
+          };
+        }
+
+        const setsMatch = detail.match(/(\d+)\s*(?:sets?|x|×)/i);
+        const repsMatch = detail.match(/(?:x|×)\s*([\d–-]+\s*(?:reps?|sec(?:onds?)?|s|min)?)|([\d–-]+\s*(?:reps?|seconds?|minutes?))/i);
+        const restMatch = detail.match(/rest[:\s]*([\d–-]+\s*(?:sec(?:onds?)?|s|min(?:utes?)?))/i);
+
+        const exIndex = currentDay.exercises.length + 1;
+        currentDay.exercises.push({
+          id: `coach-ex-${sessions.length + 1}-${exIndex}`,
+          name: candidateName,
+          purpose: 'Recommended by FitMind Coach based on your prompt and profile.',
+          sets: setsMatch ? Math.max(1, Math.min(8, Number(setsMatch[1]))) : 3,
+          repsOrDuration:
+            (repsMatch?.[1] || repsMatch?.[2] || '').trim() || '8-12 reps',
+          restBetweenSets: restMatch?.[1]?.trim() || '60-90 seconds',
+          equipment:
+            profile.availableEquipment?.length > 0
+              ? profile.availableEquipment.join(', ')
+              : 'Bodyweight / Gym',
+          techniqueReminders:
+            detail || 'Perform controlled repetitions stopping 2–3 reps shy of failure.',
+          modification: 'Reduce load or use a stable regression if joint discomfort occurs.',
+          targetMuscles: ['Coach Selected Target'],
+        });
+      }
+    }
+  }
+
+  flushDay();
+  return sessions;
+}
+
+/**
+ * Converts a coach-suggested workout (from structured JSON or markdown fallback)
+ * into a complete FitnessPlan displayed inside the Workout Plan tab.
+ */
+export function buildPlanFromCoachSuggestion(params: {
+  suggestedPlan?: CoachSuggestedPlanInput | null;
+  coachMarkdown: string;
+  profile: FitnessProfile;
+  userPrompt: string;
+  retrievedCitations?: CitationItem[];
+  previousVersion?: number;
+}): FitnessPlan | null {
+  const {
+    suggestedPlan,
+    coachMarkdown,
+    profile,
+    userPrompt,
+    retrievedCitations,
+    previousVersion = 0,
+  } = params;
+
+  let normalizedSessions: WorkoutSession[] = [];
+
+  if (suggestedPlan && Array.isArray(suggestedPlan.sessions) && suggestedPlan.sessions.length > 0) {
+    normalizedSessions = suggestedPlan.sessions
+      .filter((s) => Array.isArray(s.exercises) && s.exercises.length > 0)
+      .map((s, sIdx) => ({
+        id: `coach-session-${Date.now()}-${sIdx + 1}`,
+        dayNumber: typeof s.dayNumber === 'number' ? s.dayNumber : sIdx + 1,
+        dayName: (s.dayName || `Day ${sIdx + 1}`).trim(),
+        focus: (s.focus || 'Coach-recommended training focus').trim(),
+        estimatedDurationMinutes:
+          typeof s.estimatedDurationMinutes === 'number' && s.estimatedDurationMinutes > 0
+            ? s.estimatedDurationMinutes
+            : profile.sessionDurationMinutes || 45,
+        warmUp:
+          Array.isArray(s.warmUp) && s.warmUp.length > 0
+            ? s.warmUp
+            : ['3–5 minutes light dynamic warm-up'],
+        exercises: (s.exercises || []).map((ex, eIdx) => ({
+          id: `coach-ex-${sIdx + 1}-${eIdx + 1}-${Date.now()}`,
+          name: (ex.name || `Exercise ${eIdx + 1}`).trim(),
+          purpose: (ex.purpose || 'Prescribed by FitMind Coach').trim(),
+          sets:
+            typeof ex.sets === 'number' && ex.sets > 0
+              ? Math.min(10, Math.round(ex.sets))
+              : 3,
+          repsOrDuration: (ex.repsOrDuration || '8-12 reps').trim(),
+          restBetweenSets: (ex.restBetweenSets || '60-90 seconds').trim(),
+          equipment: (
+            ex.equipment ||
+            (profile.availableEquipment?.length ? profile.availableEquipment.join(', ') : 'Bodyweight')
+          ).trim(),
+          techniqueReminders: (
+            ex.techniqueReminders ||
+            'Maintain strict posture and controlled tempo with 2–3 reps in reserve.'
+          ).trim(),
+          modification: (
+            ex.modification ||
+            'Adjust resistance or range of motion if joint discomfort arises.'
+          ).trim(),
+          targetMuscles:
+            Array.isArray(ex.targetMuscles) && ex.targetMuscles.length > 0
+              ? ex.targetMuscles
+              : ['Full Body'],
+        })),
+        coolDown:
+          Array.isArray(s.coolDown) && s.coolDown.length > 0
+            ? s.coolDown
+            : ['2–3 minutes relaxed breathing and gentle stretching'],
+      }));
+  }
+
+  // Fallback to markdown parser if structured block wasn't returned
+  if (normalizedSessions.length === 0) {
+    normalizedSessions = parseCoachMarkdownToSessions(coachMarkdown, profile);
+  }
+
+  if (normalizedSessions.length === 0) {
+    return null;
+  }
+
+  // Inherit calibrated progression & recovery principles from baseline generator
+  const baseline = generatePersonalizedPlan({
+    profile,
+    userPrompt,
+    retrievedCitations,
+  });
+
+  const cleanPromptSnippet =
+    userPrompt.length > 110 ? `${userPrompt.slice(0, 110)}...` : userPrompt;
+
+  return {
+    ...baseline,
+    id: `plan-coach-${Date.now()}`,
+    version: previousVersion + 1,
+    title:
+      (suggestedPlan?.title && suggestedPlan.title.trim()) ||
+      `Coach Workout Plan (${normalizedSessions.length}-Day Routine)`,
+    description:
+      (suggestedPlan?.description && suggestedPlan.description.trim()) ||
+      `Synced directly from your FitMind Coach recommendation for: "${cleanPromptSnippet}"`,
+    daysPerWeek:
+      typeof suggestedPlan?.daysPerWeek === 'number' && suggestedPlan.daysPerWeek > 0
+        ? suggestedPlan.daysPerWeek
+        : normalizedSessions.length,
+    sessions: normalizedSessions,
+    suggestedByCoach: true,
+    coachSummary: `Updated directly from Coach response to: "${cleanPromptSnippet}"`,
+    updatedAt: new Date().toISOString(),
+  };
+}
+

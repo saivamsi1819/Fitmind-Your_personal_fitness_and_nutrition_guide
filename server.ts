@@ -131,7 +131,80 @@ CORE PHASE 4 GUIDELINES AND SAFETY BOUNDARIES (STRICT AND NON-NEGOTIABLE):
    - Distinguish rest between sets (intracellular energy restoration, 60-120s) from recovery between sessions (48-72h for muscle protein synthesis and nervous system remodeling).
    - Avoid presenting one exact sleep duration, calorie target, or rest interval as universally appropriate.
 7. **Document Grounding & Retrieval**:
-   - If retrieved document excerpts are provided, cite evidence using bracket citations [1], [2]. If no passages exist or match, honestly state that uploaded documents do not contain the answer, and provide foundational principles without fabricating citations.`;
+   - If retrieved document excerpts are provided, cite evidence using bracket citations [1], [2]. If no passages exist or match, honestly state that uploaded documents do not contain the answer, and provide foundational principles without fabricating citations.
+8. **Workout Plan Sync Block**:
+   - WHENEVER you propose, build, recommend, or modify a workout routine, training split, or set of exercises (even for a single session), append at the VERY END of your response (after all coaching text) a hidden JSON block wrapped strictly in HTML comment markers:
+<!--FITMIND_PLAN_JSON
+{
+  "title": "Descriptive Workout Plan Title",
+  "description": "1-sentence summary of the suggested split and target goal",
+  "daysPerWeek": 3,
+  "sessions": [
+    {
+      "dayNumber": 1,
+      "dayName": "Day 1: Push / Chest & Shoulders",
+      "focus": "Horizontal & vertical pushing strength",
+      "estimatedDurationMinutes": 45,
+      "warmUp": ["3-5 min dynamic shoulder & thoracic warm-up"],
+      "exercises": [
+        {
+          "name": "Dumbbell Bench Press",
+          "purpose": "Primary chest and triceps compound movement",
+          "sets": 3,
+          "repsOrDuration": "8-12 reps",
+          "restBetweenSets": "90 seconds",
+          "equipment": "Dumbbells, Bench",
+          "techniqueReminders": "Retract shoulder blades, lower with 2-second control",
+          "modification": "Incline push-ups or dumbbell floor press if bench unavailable",
+          "targetMuscles": ["Chest", "Triceps", "Anterior Deltoids"]
+        }
+      ],
+      "coolDown": ["2-3 min light chest stretch and slow breathing"]
+    }
+  ]
+}
+FITMIND_PLAN_JSON-->
+   - Rules for this block:
+     * ONLY include it when recommending or adjusting workouts/exercises (omit it for pure nutrition, hydration, greeting, or medical safety replies).
+     * Every exercise name, set count, rep range, rest interval, equipment, and modification in the JSON MUST match the exact workout you wrote in your visible reply.
+     * Keep JSON strictly valid (double quotes, no trailing commas).`;
+
+function extractSuggestedWorkoutPlan(rawText: string): {
+  cleanText: string;
+  suggestedPlan: Record<string, unknown> | null;
+} {
+  const fullBlockRegex = /<!--\s*FITMIND_PLAN_JSON\s*([\s\S]*?)\s*FITMIND_PLAN_JSON\s*-->/i;
+  const match = rawText.match(fullBlockRegex);
+  let suggestedPlan: Record<string, unknown> | null = null;
+
+  if (match && match[1]) {
+    const jsonCandidate = match[1]
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    try {
+      const parsed = JSON.parse(jsonCandidate);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray(parsed.sessions) &&
+        parsed.sessions.length > 0
+      ) {
+        suggestedPlan = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed JSON; clean fallback parser handles markdown extraction if needed
+    }
+  }
+
+  // Strip both complete blocks and any truncated trailing FITMIND_PLAN_JSON comment
+  const cleanText = rawText
+    .replace(fullBlockRegex, '')
+    .replace(/<!--\s*FITMIND_PLAN_JSON[\s\S]*$/i, '')
+    .trim();
+
+  return { cleanText, suggestedPlan };
+}
 
 // Chat completion endpoint
 app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
@@ -290,7 +363,8 @@ STRICT EVIDENCE GROUNDING AND DEFENSE RULES:
       setTimeout(() => reject(new Error('REQUEST_TIMEOUT')), 24000);
     });
 
-    const assistantText = await Promise.race([generateWithCascade(), timeoutPromise]);
+    const rawAssistantText = await Promise.race([generateWithCascade(), timeoutPromise]);
+    const { cleanText: assistantText, suggestedPlan } = extractSuggestedWorkoutPlan(rawAssistantText);
 
     const isPersonalized = Boolean(
       profile &&
@@ -304,6 +378,7 @@ STRICT EVIDENCE GROUNDING AND DEFENSE RULES:
         timestamp: new Date().toISOString(),
         isPersonalized,
       },
+      ...(suggestedPlan ? { suggestedPlan } : {}),
     });
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error';

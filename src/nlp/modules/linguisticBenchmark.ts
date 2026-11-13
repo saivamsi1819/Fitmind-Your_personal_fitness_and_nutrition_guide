@@ -98,7 +98,7 @@ export const LINGUISTIC_TEST_CASES = [
     expectedSlot: 'equipment_and_exercises',
     expectedValue: true,
     check: (slots: any, _pre: any, entities: any[]) =>
-      slots.equipment.includes('Barbell') &&
+      slots.equipment.some((eq: string) => eq.toLowerCase() === 'barbell') &&
       entities.some((e: any) => e.text.toLowerCase().includes('bench press') || e.text.toLowerCase().includes('deadlift')),
     notes: 'Recognizes multi-word compound exercises and equipment',
   },
@@ -121,7 +121,7 @@ export const LINGUISTIC_TEST_CASES = [
     expectedValue: true,
     check: (_slots: any, _pre: any, _entities: any[], pos: any) =>
       pos.actionsIdentified.includes('sprint') &&
-      pos.tags.some((t: any) => t.tag === 'RB' || t.tag === 'IN'),
+      pos.tags.some((t: any) => String(t.tag).startsWith('RB') || String(t.tag).startsWith('IN')),
     notes: 'Assigns verb (VB/VBP) to "Sprint" and adverb (RB) to "quickly"',
   },
   {

@@ -50,8 +50,8 @@ export type ActiveTab =
   | 'nlp-lab'
   | 'library'
   | 'plan'
+  | 'visual-guide'
   | 'test-suite'
-  | 'evaluation'
   | 'demo';
 
 export interface ExerciseItem {
@@ -117,6 +117,8 @@ export interface FitnessPlan {
   progression: ProgressionGuidelines;
   recoveryAndNutrition: RecoveryAndNutritionGuidance;
   explanation: PlanExplanation;
+  suggestedByCoach?: boolean;
+  coachSummary?: string;
   createdAt: string;
   updatedAt: string;
 }

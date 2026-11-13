@@ -156,6 +156,54 @@ export class DenseEmbeddingIndex {
   }
 
   /**
+   * Decodes a base64-encoded IEEE Float32 vector back into a typed Float32Array
+   * in both browser (atob) and Node (Buffer) runtimes.
+   */
+  private decodeBase64Float32(base64: string): Float32Array {
+    if (typeof atob === 'function') {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Float32Array(bytes.buffer);
+    }
+    const buf = Buffer.from(base64, 'base64');
+    return new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+  }
+
+  /**
+   * Hydrates pre-computed 384-dimensional chunk embeddings directly into the vector store
+   * so built-in documents never require client-side chunk embedding.
+   */
+  public loadPrecomputedEmbeddings(
+    passages: PassageItem[],
+    embeddingsBase64: Record<string, string>
+  ): void {
+    let hydratedCount = 0;
+    for (const passage of passages) {
+      const encoded = embeddingsBase64[passage.id];
+      if (!encoded) continue;
+      const vector = this.decodeBase64Float32(encoded);
+      if (vector.length === DENSE_EMBEDDING_DIM) {
+        this.passageEmbeddings.set(passage.id, { passage, vector });
+        hydratedCount++;
+      }
+    }
+
+    this.updateState({
+      indexedPassageCount: this.passageEmbeddings.size,
+      indexedCount: this.passageEmbeddings.size,
+      totalPassagesToIndex: passages.length,
+      ...(hydratedCount > 0 && this.state.modelStatus === 'idle'
+        ? {
+            downloadStatusText: `${hydratedCount} built-in chunks pre-indexed locally; query encoder downloads (~23 MB) once on first semantic search.`,
+          }
+        : {}),
+    });
+  }
+
+  /**
    * Synchronously drops stale passage embeddings when a document is deleted or cleared,
    * ensuring removed chunks can never appear in subsequent dense queries.
    */

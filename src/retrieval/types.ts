@@ -21,6 +21,7 @@ export interface DocumentItem {
   passageCount: number;
   uploadDate: string;
   isBuiltIn?: boolean;
+  publicUrl?: string;
   status: 'ready' | 'processing' | 'error';
   errorMessage?: string;
   passages: PassageItem[];

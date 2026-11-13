@@ -6,24 +6,28 @@ import {
   ShieldAlert,
   Apple,
   ArrowRight,
+  ArrowLeft,
   Check,
-  SkipForward,
   ChevronLeft,
   Sparkles,
   Info,
+  Eye,
 } from 'lucide-react';
 import { FitnessGoal, FitnessProfile, ExperienceLevel, WorkoutLocation } from '../types';
+import { findEquipmentByTerm } from '../utils/visualCatalog';
 
 interface OnboardingFlowProps {
   currentProfile: FitnessProfile;
   onComplete: (profile: FitnessProfile) => void;
   onDismiss: () => void;
+  onOpenEquipment?: (equipmentId: string) => void;
 }
 
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   currentProfile,
   onComplete,
   onDismiss,
+  onOpenEquipment,
 }) => {
   const [step, setStep] = useState(1);
   const totalSteps = 6;
@@ -64,11 +68,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   const equipmentOptions = [
     'Bodyweight',
+    'Yoga Mat',
     'Dumbbells',
     'Barbell & Plates',
     'Resistance Bands',
     'Kettlebells',
     'Pull-up Bar',
+    'Weight Bench',
     'Squat Rack',
     'Cardio Machines (Treadmill/Row/Bike)',
     'Full Commercial Gym Access',
@@ -186,11 +192,12 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
         <div className="flex items-center space-x-2">
           <button
+            type="button"
             onClick={onDismiss}
-            className="flex items-center space-x-1 rounded-full border border-[#e8e1d3] px-3 py-1.5 text-xs text-[#576159] hover:bg-[#fbf8f2] hover:text-[#19211c] transition-colors"
+            className="flex items-center space-x-1.5 rounded-full border border-[#e8e1d3] px-3.5 py-1.5 text-xs text-[#576159] hover:bg-[#fbf8f2] hover:text-[#19211c] transition-colors"
           >
-            <span>Skip to Chat</span>
-            <SkipForward className="h-3 w-3" />
+            <ArrowLeft className="h-3 w-3" />
+            <span>Back to Intro</span>
           </button>
         </div>
       </div>
@@ -326,7 +333,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 <label className="text-xs font-semibold text-[#19211c]">
                   Available Days per Week: <span className="text-[#1f4d36] font-bold">{draft.trainingDaysPerWeek} days</span>
                 </label>
-                <div className="mt-3 flex justify-between gap-1">
+                <div className="mt-3 flex flex-wrap gap-2">
                   {[2, 3, 4, 5, 6].map((days) => (
                     <button
                       key={days}
@@ -419,20 +426,36 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               <div className="mt-2 flex flex-wrap gap-2">
                 {equipmentOptions.map((item) => {
                   const isChecked = draft.availableEquipment.includes(item);
+                  const matchedVisual = findEquipmentByTerm(item);
                   return (
-                    <button
+                    <div
                       key={item}
-                      type="button"
-                      onClick={() => toggleEquipment(item)}
-                      className={`flex items-center space-x-1.5 rounded-full border px-3.5 py-1.5 text-xs transition-all ${
+                      className={`inline-flex items-center rounded-full border text-xs transition-all ${
                         isChecked
                           ? 'border-[#1f4d36] bg-[#eef4f0] text-[#1f4d36] font-semibold shadow-sm'
                           : 'border-[#e8e1d3] bg-[#ffffff] text-[#576159] hover:border-[#1f4d36]/50'
                       }`}
                     >
-                      <span className={`h-2 w-2 rounded-full ${isChecked ? 'bg-[#1f4d36]' : 'bg-[#e8e1d3]'}`} />
-                      <span>{item}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleEquipment(item)}
+                        className="flex items-center space-x-1.5 pl-3.5 pr-2.5 py-1.5"
+                      >
+                        <span className={`h-2 w-2 rounded-full ${isChecked ? 'bg-[#1f4d36]' : 'bg-[#e8e1d3]'}`} />
+                        <span>{item}</span>
+                      </button>
+                      {matchedVisual && onOpenEquipment && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenEquipment(matchedVisual.id)}
+                          className="pr-3 pl-1 py-1.5 text-[10px] font-mono underline decoration-[#1f4d36]/70 underline-offset-2 text-[#1f4d36] hover:text-[#173b29] inline-flex items-center space-x-0.5 border-l border-[#d9d0bf]/60"
+                          title={`View ${matchedVisual.name} photo in Visual Guide`}
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>photo</span>
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -469,10 +492,19 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       if (tag.includes('No injuries')) {
                         setDraft({ ...draft, injuriesOrLimitations: 'None / No current movement restrictions' });
                       } else {
-                        const current = draft.injuriesOrLimitations || '';
+                        const current = (draft.injuriesOrLimitations || '')
+                          .replace('None / No current movement restrictions', '')
+                          .trim();
+                        const existing = current
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        if (!existing.includes(tag)) {
+                          existing.push(tag);
+                        }
                         setDraft({
                           ...draft,
-                          injuriesOrLimitations: current ? `${current}, ${tag}` : tag,
+                          injuriesOrLimitations: existing.join(', '),
                         });
                       }
                     }}
@@ -555,7 +587,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     key={opt}
                     type="button"
                     onClick={() => setDraft({ ...draft, sleepHoursPerNight: opt })}
-                    className={`rounded-xl border p-2 text-center text-xs transition-colors ${
+                    className={`flex items-center justify-center rounded-xl border p-2.5 text-center text-xs transition-colors ${
                       draft.sleepHoursPerNight === opt
                         ? 'border-[#1f4d36] bg-[#eef4f0] text-[#1f4d36] font-semibold'
                         : 'border-[#e8e1d3] bg-[#ffffff] text-[#576159] hover:border-[#1f4d36]/50'

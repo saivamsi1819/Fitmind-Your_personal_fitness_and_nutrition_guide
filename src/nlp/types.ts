@@ -71,6 +71,12 @@ export interface ExtractedEntity {
   normalizedValue?: string | number;
 }
 
+export interface TokenFeatureContribution {
+  feature: string;
+  kind: 'unigram' | 'bigram' | 'negated';
+  logLikelihoodDelta: number; // log P(f | predicted) - log P(f | runnerUp)
+}
+
 export interface IntentPrediction {
   intent: IntentCategory;
   intentLabel: string;
@@ -80,6 +86,9 @@ export interface IntentPrediction {
   marginToNext: number;
   routingAction: string;
   routingExplanation: string;
+  topTokenContributions?: TokenFeatureContribution[];
+  knownVocabCoverage?: number; // 0 to 1 fraction of input unigrams seen in training vocabulary
+  oovRejectionTriggered?: boolean;
 }
 
 export interface StructuredSlots {

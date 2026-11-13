@@ -15,13 +15,14 @@ import {
   Info,
   ChevronDown,
   ChevronUp,
-  BarChart3,
   MessageSquare,
   FileCode,
+  BarChart3,
 } from 'lucide-react';
 import { FitnessProfile, NlpAnalysisResult } from '../types';
 import { analyzeText } from '../nlp/pipeline';
 import { runEvaluation } from '../nlp/modules/evaluator';
+import { runLinguisticBenchmark } from '../nlp/modules/linguisticBenchmark';
 
 interface NlpLabViewProps {
   onBackToChat: () => void;
@@ -50,14 +51,23 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
   const [activePanel, setActivePanel] = useState<
     'preprocessing' | 'pos' | 'ner' | 'intent' | 'slots' | 'evaluation'
   >('intent');
-  const [evaluationData, setEvaluationData] = useState<ReturnType<typeof runEvaluation> | null>(null);
-  const [isEvaluating, setIsEvaluating] = useState(false);
+  const [evalSnapshot, setEvalSnapshot] = useState<ReturnType<typeof runEvaluation> | null>(null);
+  const [lingSnapshot, setLingSnapshot] = useState<ReturnType<typeof runLinguisticBenchmark> | null>(null);
+  const [showMisclassifiedOnly, setShowMisclassifiedOnly] = useState(false);
 
   // Run initial analysis on mount
   useEffect(() => {
     const res = analyzeText(inputText, profile);
     setAnalysisResult(res);
   }, []);
+
+  // Compute held-out metrics lazily when opening Panel 6
+  useEffect(() => {
+    if (activePanel === 'evaluation' && (!evalSnapshot || !lingSnapshot)) {
+      setEvalSnapshot(runEvaluation());
+      setLingSnapshot(runLinguisticBenchmark());
+    }
+  }, [activePanel, evalSnapshot, lingSnapshot]);
 
   const handleAnalyze = () => {
     if (!inputText.trim()) return;
@@ -78,21 +88,11 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
     }
   };
 
-  const handleRunEvaluation = () => {
-    setIsEvaluating(true);
-    setTimeout(() => {
-      const res = runEvaluation();
-      setEvaluationData(res);
-      setIsEvaluating(false);
-      setActivePanel('evaluation');
-    }, 100);
-  };
-
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 bg-[#fbf8f2] text-[#19211c] font-sans-ui">
-      <div className="mx-auto max-w-5xl space-y-6">
+    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-8 lg:px-12 bg-[#fbf8f2] text-[#19211c] font-sans-ui">
+      <div className="mx-auto max-w-[1360px] space-y-6">
         {/* Navigation Bar */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             onClick={onBackToChat}
             className="flex items-center space-x-1.5 text-xs font-semibold text-[#1f4d36] hover:text-[#163827] transition-colors"
@@ -130,15 +130,6 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                 </p>
               </div>
             </div>
-
-            <button
-              onClick={handleRunEvaluation}
-              disabled={isEvaluating}
-              className="flex items-center space-x-1.5 rounded-full border border-[#1f4d36] bg-[#ffffff] px-4 py-2 text-xs font-semibold text-[#1f4d36] hover:bg-[#eef4f0] transition-colors shadow-sm"
-            >
-              <BarChart3 className="h-3.5 w-3.5" />
-              <span>{isEvaluating ? 'Evaluating...' : 'Run Test-Set Evaluation'}</span>
-            </button>
           </div>
         </div>
 
@@ -222,7 +213,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
             { id: 'ner', label: '3. Named Entities (NER)', icon: Cpu },
             { id: 'pos', label: '4. Part-of-Speech Tagging', icon: Terminal },
             { id: 'preprocessing', label: '5. Preprocessing & Tokens', icon: FileCode },
-            { id: 'evaluation', label: '6. Test-Set Benchmark (F1/Accuracy)', icon: BarChart3 },
+            { id: 'evaluation', label: '6. Benchmarks & Confusion Matrix', icon: BarChart3 },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activePanel === tab.id;
@@ -256,12 +247,17 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                       <span>Multinomial Naive Bayes Intent Prediction</span>
                     </h2>
                     <p className="text-[11px] text-[#576159]">
-                      Trained on 12 distinct classes using TF-IDF feature weighting and Laplace smoothing
+                      Trained on 12 classes with TF-IDF unigrams, bigrams, negation scoping, and Lidstone smoothing
                     </p>
                   </div>
-                  <span className="font-mono text-xs text-[#576159]">
-                    Latency: {analysisResult.pipelineLatencyMs} ms
-                  </span>
+                  <div className="text-right font-mono text-[11px] text-[#576159]">
+                    <div>Latency: {analysisResult.pipelineLatencyMs} ms</div>
+                    {analysisResult.intent.knownVocabCoverage !== undefined && (
+                      <div>
+                        Domain vocab coverage: {(analysisResult.intent.knownVocabCoverage * 100).toFixed(0)}%
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Top Prediction Banner */}
@@ -326,7 +322,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                   <div className="space-y-2">
                     {analysisResult.intent.probabilities.slice(0, 6).map((item) => (
                       <div key={item.intent} className="space-y-1 text-xs">
-                        <div className="flex justify-between text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                           <span className="font-medium text-[#19211c]">
                             {item.label} <code className="text-[10px] text-[#576159]">({item.intent})</code>
                           </span>
@@ -345,6 +341,48 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                   </div>
                 </div>
 
+                {/* Feature Attribution: Per-Token Log-Likelihood Delta */}
+                {analysisResult.intent.topTokenContributions &&
+                  analysisResult.intent.topTokenContributions.length > 0 && (
+                    <div className="border-t border-[#f4efe4] pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <h4 className="text-xs font-bold text-[#19211c]">
+                          Feature Attribution (Log-Odds Evidence vs. Runner-Up):
+                        </h4>
+                        {analysisResult.intent.oovRejectionTriggered && (
+                          <span className="rounded-full bg-[#ad5733]/10 border border-[#ad5733]/30 px-2.5 py-0.5 text-[10px] font-mono font-semibold text-[#ad5733]">
+                            OOV Gate Active (Out-of-Domain Rejected)
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {analysisResult.intent.topTokenContributions.map((contrib, i) => (
+                          <div
+                            key={`${contrib.feature}-${i}`}
+                            className="flex items-center justify-between rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0 truncate">
+                              <code className="font-mono font-semibold text-[#19211c]">
+                                {contrib.feature}
+                              </code>
+                              <span className="ml-1.5 text-[10px] font-mono uppercase text-[#838e85]">
+                                {contrib.kind}
+                              </span>
+                            </div>
+                            <span
+                              className={`font-mono text-[11px] font-bold shrink-0 ml-2 ${
+                                contrib.logLikelihoodDelta >= 0 ? 'text-[#1f4d36]' : 'text-[#ad5733]'
+                              }`}
+                            >
+                              {contrib.logLikelihoodDelta >= 0 ? '+' : ''}
+                              {contrib.logLikelihoodDelta.toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                 {/* Educational Explanation Box */}
                 <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 text-xs space-y-2 text-[#576159]">
                   <span className="font-bold text-[#19211c] flex items-center space-x-1.5">
@@ -352,7 +390,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                     <span>How Intent Classification Powers FitMind:</span>
                   </span>
                   <p>
-                    <strong>Purpose:</strong> By mapping user text to specific functional intents before generation, FitMind selects appropriate safety guidelines, prompts, and tone.
+                    <strong>Purpose:</strong> By mapping user text to specific functional intents before generation, FitMind selects appropriate safety guidelines, prompts, and tone. Clause-bounded negation scoping (e.g. <code>neg_lose</code>) and OOV detection prevent false triggers.
                   </p>
                   <p>
                     <strong>Limitations:</strong> Highly ambiguous, short, or multi-topic prompts require secondary slot conflict resolution, which is managed in the Structured Entity panel.
@@ -468,46 +506,99 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                     No discrete entities detected in this sentence. Try including specific exercises (e.g. "squat"), equipment ("dumbbells"), weights ("20 kg"), or body parts ("shoulders").
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-[#e8e1d3]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#fbf8f2] text-[#576159] uppercase text-[10px] font-mono">
-                        <tr>
-                          <th className="p-2.5">Entity Text</th>
-                          <th className="p-2.5">Category</th>
-                          <th className="p-2.5">Offsets [Start, End]</th>
-                          <th className="p-2.5">Detection Method</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#e8e1d3] text-[#19211c]">
-                        {analysisResult.entities.map((ent, idx) => (
-                          <tr key={idx} className="hover:bg-[#fbf8f2]">
-                            <td className="p-2.5 font-bold text-[#19211c]">"{ent.text}"</td>
-                            <td className="p-2.5">
-                              <span className="rounded-md bg-[#eef4f0] border border-[#d2e3d7] px-2 py-0.5 text-[11px] text-[#1f4d36] font-medium">
-                                {ent.categoryLabel}
-                              </span>
-                            </td>
-                            <td className="p-2.5 font-mono text-[#576159]">
-                              [{ent.startOffset}, {ent.endOffset}]
-                            </td>
-                            <td className="p-2.5">
-                              <span
-                                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                                  ent.detectionMethod === 'standard_pretrained_ner'
-                                    ? 'bg-blue-50 text-blue-800 border border-blue-200'
-                                    : 'bg-[#eef4f0] text-[#1f4d36] border border-[#d2e3d7]'
-                                }`}
-                              >
-                                {ent.detectionMethod === 'standard_pretrained_ner'
-                                  ? 'Standard Pretrained'
-                                  : 'Custom Fitness Rule'}
-                              </span>
-                            </td>
+                  <>
+                    {/* Inline Highlighted Span Ribbon */}
+                    <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 space-y-2">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block">
+                        INLINE ENTITY SPAN ANNOTATION
+                      </span>
+                      <div className="text-sm leading-loose text-[#19211c]">
+                        {(() => {
+                          const text = analysisResult.inputText;
+                          const sorted = [...analysisResult.entities].sort(
+                            (a, b) => a.startOffset - b.startOffset
+                          );
+                          const nodes: React.ReactNode[] = [];
+                          let cursor = 0;
+                          sorted.forEach((ent, i) => {
+                            if (ent.startOffset > cursor) {
+                              nodes.push(
+                                <span key={`plain-${i}`}>
+                                  {text.slice(cursor, ent.startOffset)}
+                                </span>
+                              );
+                            }
+                            if (ent.startOffset >= cursor) {
+                              const isInjury = ent.category === 'injury_limitation';
+                              nodes.push(
+                                <span
+                                  key={`ent-${i}`}
+                                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 mx-0.5 text-xs font-semibold ${
+                                    isInjury
+                                      ? 'bg-red-50 border-red-200 text-red-900'
+                                      : ent.detectionMethod === 'standard_pretrained_ner'
+                                      ? 'bg-blue-50 border-blue-200 text-blue-900'
+                                      : 'bg-[#eef4f0] border-[#d2e3d7] text-[#1f4d36]'
+                                  }`}
+                                >
+                                  <span>{text.slice(ent.startOffset, ent.endOffset)}</span>
+                                  <span className="text-[9px] font-mono uppercase opacity-75">
+                                    {ent.category.replace(/_/g, ' ')}
+                                  </span>
+                                </span>
+                              );
+                              cursor = ent.endOffset;
+                            }
+                          });
+                          if (cursor < text.length) {
+                            nodes.push(<span key="plain-tail">{text.slice(cursor)}</span>);
+                          }
+                          return nodes;
+                        })()}
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-xl border border-[#e8e1d3]">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-[#fbf8f2] text-[#576159] uppercase text-[10px] font-mono">
+                          <tr>
+                            <th className="p-2.5">Entity Text</th>
+                            <th className="p-2.5">Category</th>
+                            <th className="p-2.5">Offsets [Start, End]</th>
+                            <th className="p-2.5">Detection Method</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[#e8e1d3] text-[#19211c]">
+                          {analysisResult.entities.map((ent, idx) => (
+                            <tr key={idx} className="hover:bg-[#fbf8f2]">
+                              <td className="p-2.5 font-bold text-[#19211c]">"{ent.text}"</td>
+                              <td className="p-2.5">
+                                <span className="rounded-md bg-[#eef4f0] border border-[#d2e3d7] px-2 py-0.5 text-[11px] text-[#1f4d36] font-medium">
+                                  {ent.categoryLabel}
+                                </span>
+                              </td>
+                              <td className="p-2.5 font-mono text-[#576159]">
+                                [{ent.startOffset}, {ent.endOffset}]
+                              </td>
+                              <td className="p-2.5">
+                                <span
+                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                                    ent.detectionMethod === 'standard_pretrained_ner'
+                                      ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                      : 'bg-[#eef4f0] text-[#1f4d36] border border-[#d2e3d7]'
+                                  }`}
+                                >
+                                  {ent.detectionMethod === 'standard_pretrained_ner'
+                                    ? 'Standard Pretrained'
+                                    : 'Custom Fitness Rule'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
 
                 <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 text-xs space-y-1.5 text-[#576159]">
@@ -695,144 +786,190 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
               </div>
             )}
 
-            {/* PANEL 6: TEST-SET BENCHMARK & EVALUATION */}
-            {activePanel === 'evaluation' && (
-              <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-5 space-y-5 shadow-sm">
-                <div className="flex items-center justify-between border-b border-[#e8e1d3] pb-3">
+            {/* PANEL 6: HELD-OUT EVALUATION & CONFUSION MATRIX */}
+            {activePanel === 'evaluation' && evalSnapshot && lingSnapshot && (
+              <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-5 space-y-6 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8e1d3] pb-3">
                   <div>
                     <h2 className="font-serif-editorial text-base font-bold text-[#19211c] flex items-center space-x-2">
                       <BarChart3 className="h-4 w-4 text-[#1f4d36]" />
-                      <span>Held-Out Test Set Evaluation Benchmark</span>
+                      <span>Held-Out Model Evaluation & Error Analysis</span>
                     </h2>
                     <p className="text-[11px] text-[#576159]">
-                      Real un-hardcoded accuracy and Macro-F1 calculated on 24 held-out challenge queries
+                      Live un-hardcoded evaluation across {evalSnapshot.metrics.testCount} held-out intent samples and {lingSnapshot.totalTests} linguistic extraction tests
                     </p>
                   </div>
                   <button
-                    onClick={handleRunEvaluation}
-                    disabled={isEvaluating}
-                    className="rounded-full bg-[#1f4d36] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#163827] transition-colors shadow-sm"
+                    onClick={() => {
+                      setEvalSnapshot(runEvaluation());
+                      setLingSnapshot(runLinguisticBenchmark());
+                    }}
+                    className="rounded-full border border-[#d9d0bf] bg-[#fbf8f2] px-3 py-1 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-colors"
                   >
-                    {isEvaluating ? 'Re-evaluating...' : 'Re-run Evaluation'}
+                    Re-compute metrics
                   </button>
                 </div>
 
-                {evaluationData ? (
-                  <div className="space-y-5">
-                    {/* Top Metric Cards */}
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-center">
-                        <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#ad5733]">
-                          Observed Accuracy
-                        </span>
-                        <p className="mt-1 font-serif-editorial text-2xl font-bold text-[#1f4d36]">
-                          {(evaluationData.metrics.accuracy * 100).toFixed(1)}%
-                        </p>
-                        <span className="text-[10px] text-[#576159]">
-                          {Math.round(evaluationData.metrics.accuracy * evaluationData.metrics.testCount)} / {evaluationData.metrics.testCount} Correct
-                        </span>
-                      </div>
-
-                      <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-center">
-                        <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#ad5733]">
-                          Macro-Averaged F1
-                        </span>
-                        <p className="mt-1 font-serif-editorial text-2xl font-bold text-[#1f4d36]">
-                          {(evaluationData.metrics.macroF1 * 100).toFixed(1)}%
-                        </p>
-                        <span className="text-[10px] text-[#576159]">Across 12 classes</span>
-                      </div>
-
-                      <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-center">
-                        <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#ad5733]">
-                          Macro Precision
-                        </span>
-                        <p className="mt-1 font-serif-editorial text-2xl font-bold text-[#19211c]">
-                          {(evaluationData.metrics.macroPrecision * 100).toFixed(1)}%
-                        </p>
-                        <span className="text-[10px] text-[#576159]">Positive Predictive Value</span>
-                      </div>
-
-                      <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-center">
-                        <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#ad5733]">
-                          Macro Recall
-                        </span>
-                        <p className="mt-1 font-serif-editorial text-2xl font-bold text-[#19211c]">
-                          {(evaluationData.metrics.macroRecall * 100).toFixed(1)}%
-                        </p>
-                        <span className="text-[10px] text-[#576159]">True Positive Sensitivity</span>
-                      </div>
-                    </div>
-
-                    {/* Individual Samples Table */}
-                    <div>
-                      <h4 className="text-xs font-bold text-[#19211c] mb-2">
-                        Individual Evaluation Samples Breakdown:
-                      </h4>
-                      <div className="overflow-x-auto rounded-xl border border-[#e8e1d3] max-h-80">
-                        <table className="w-full text-left text-xs">
-                          <thead className="sticky top-0 bg-[#fbf8f2] text-[#576159] uppercase text-[10px] font-mono">
-                            <tr>
-                              <th className="p-2.5">Status</th>
-                              <th className="p-2.5">Test Text</th>
-                              <th className="p-2.5">True Intent</th>
-                              <th className="p-2.5">Predicted Intent</th>
-                              <th className="p-2.5">Confidence</th>
-                              <th className="p-2.5">Category</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#e8e1d3] text-[#19211c]">
-                            {evaluationData.sampleResults.map((sample) => (
-                              <tr key={sample.id} className="hover:bg-[#fbf8f2]">
-                                <td className="p-2.5">
-                                  {sample.isCorrect ? (
-                                    <span className="rounded-full bg-[#eef4f0] border border-[#d2e3d7] px-2 py-0.5 text-[10px] font-mono font-bold text-[#1f4d36]">
-                                      PASS
-                                    </span>
-                                  ) : (
-                                    <span className="rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-[10px] font-mono font-bold text-red-800">
-                                      FAIL
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="p-2.5 max-w-xs truncate text-[#19211c]">
-                                  "{sample.text}"
-                                </td>
-                                <td className="p-2.5 font-mono text-[11px] text-[#576159]">
-                                  {sample.trueIntent}
-                                </td>
-                                <td className="p-2.5 font-mono text-[11px] text-[#1f4d36] font-semibold">
-                                  {sample.predictedIntent}
-                                </td>
-                                <td className="p-2.5 font-mono text-[#1f4d36] font-bold">
-                                  {(sample.confidence * 100).toFixed(1)}%
-                                </td>
-                                <td className="p-2.5 text-[10px] text-[#576159]">
-                                  {sample.testType}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-8 text-center space-y-3">
-                    <BarChart3 className="mx-auto h-8 w-8 text-[#1f4d36]" />
-                    <p className="text-xs text-[#576159]">
-                      Click the button below to compute actual, non-hardcoded evaluation metrics across the 24 held-out test challenges (including negation, out-of-domain, typos, and units).
+                {/* Top KPI Summary Cards */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
+                      Held-Out Accuracy
+                    </span>
+                    <p className="font-serif-editorial text-2xl font-bold text-[#1f4d36] mt-0.5">
+                      {(evalSnapshot.metrics.accuracy * 100).toFixed(1)}%
                     </p>
+                    <span className="text-[11px] text-[#838e85] font-mono">
+                      n = {evalSnapshot.metrics.testCount} unseen queries
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
+                      Macro-Averaged F1
+                    </span>
+                    <p className="font-serif-editorial text-2xl font-bold text-[#19211c] mt-0.5">
+                      {evalSnapshot.metrics.macroF1.toFixed(3)}
+                    </p>
+                    <span className="text-[11px] text-[#838e85] font-mono">
+                      P: {evalSnapshot.metrics.macroPrecision.toFixed(2)} · R: {evalSnapshot.metrics.macroRecall.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
+                      Linguistic Extraction
+                    </span>
+                    <p className="font-serif-editorial text-2xl font-bold text-[#1f4d36] mt-0.5">
+                      {lingSnapshot.passedTests}/{lingSnapshot.totalTests}
+                    </p>
+                    <span className="text-[11px] text-[#838e85] font-mono">
+                      {(lingSnapshot.accuracy * 100).toFixed(0)}% pass (POS, NER, Slots)
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
+                      Model Architecture
+                    </span>
+                    <p className="font-serif-editorial text-lg font-bold text-[#19211c] mt-0.5">
+                      Multinomial NB
+                    </p>
+                    <span className="text-[11px] text-[#838e85] font-mono">
+                      Unigram + Bigram + OOV
+                    </span>
+                  </div>
+                </div>
+
+                {/* Per-Class Precision / Recall / F1 */}
+                <div>
+                  <h4 className="text-xs font-bold text-[#19211c] mb-2">
+                    Per-Class Held-Out Metrics:
+                  </h4>
+                  <div className="overflow-x-auto rounded-xl border border-[#e8e1d3]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#fbf8f2] text-[#576159] uppercase text-[10px] font-mono">
+                        <tr>
+                          <th className="p-2.5">Intent Class</th>
+                          <th className="p-2.5">Precision</th>
+                          <th className="p-2.5">Recall</th>
+                          <th className="p-2.5">F1-Score</th>
+                          <th className="p-2.5">Support</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e8e1d3] text-[#19211c]">
+                        {Object.entries(evalSnapshot.metrics.perClassMetrics)
+                          .filter(([, m]) => m.support > 0)
+                          .sort((a, b) => b[1].f1 - a[1].f1)
+                          .map(([cls, m]) => (
+                            <tr key={cls} className="hover:bg-[#fbf8f2]">
+                              <td className="p-2.5 font-mono text-[#1f4d36] font-semibold">{cls}</td>
+                              <td className="p-2.5 font-mono">{m.precision.toFixed(2)}</td>
+                              <td className="p-2.5 font-mono">{m.recall.toFixed(2)}</td>
+                              <td className="p-2.5 font-mono font-bold">{m.f1.toFixed(2)}</td>
+                              <td className="p-2.5 font-mono text-[#576159]">{m.support}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Confusion Matrix (Compact Non-Zero Cells) */}
+                <div>
+                  <h4 className="text-xs font-bold text-[#19211c] mb-2">
+                    Observed Confusion Pairs (True → Predicted):
+                  </h4>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(evalSnapshot.metrics.confusionMatrix).flatMap(([trueCls, preds]) =>
+                      Object.entries(preds).map(([predCls, count]) => {
+                        const isDiag = trueCls === predCls;
+                        return (
+                          <span
+                            key={`${trueCls}-${predCls}`}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono ${
+                              isDiag
+                                ? 'bg-[#eef4f0] border-[#d2e3d7] text-[#1f4d36]'
+                                : 'bg-[#fff5f5] border-[#fecaca] text-[#991b1b]'
+                            }`}
+                          >
+                            {trueCls} → {predCls}: <strong>{count}</strong>
+                          </span>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Held-Out Sample Inspection & Error Analysis */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="text-xs font-bold text-[#19211c]">
+                      Held-Out Query Trace ({showMisclassifiedOnly ? 'Misclassified Only' : 'All Samples'}):
+                    </h4>
                     <button
-                      onClick={handleRunEvaluation}
-                      className="rounded-full bg-[#1f4d36] px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#163827]"
+                      onClick={() => setShowMisclassifiedOnly(!showMisclassifiedOnly)}
+                      className="text-xs font-medium text-[#1f4d36] hover:underline"
                     >
-                      Run Evaluation Benchmark
+                      {showMisclassifiedOnly ? 'Show all 24 samples' : 'Filter misclassified only'}
                     </button>
                   </div>
-                )}
+                  <div className="max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-[#e8e1d3]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-[#fbf8f2] text-[#576159] uppercase text-[10px] font-mono">
+                        <tr>
+                          <th className="p-2.5">Query</th>
+                          <th className="p-2.5">True Intent</th>
+                          <th className="p-2.5">Predicted</th>
+                          <th className="p-2.5">Conf</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e8e1d3]">
+                        {evalSnapshot.sampleResults
+                          .filter((r) => !showMisclassifiedOnly || !r.isCorrect)
+                          .map((r) => (
+                            <tr key={r.id} className={r.isCorrect ? 'bg-white' : 'bg-[#fffaf0]'}>
+                              <td className="p-2.5 max-w-md text-[#19211c]">
+                                <span className="font-mono text-[10px] text-[#838e85] mr-1.5">
+                                  [{r.testType || 'std'}]
+                                </span>
+                                {r.text}
+                              </td>
+                              <td className="p-2.5 font-mono text-[#576159]">{r.trueIntent}</td>
+                              <td
+                                className={`p-2.5 font-mono font-semibold ${
+                                  r.isCorrect ? 'text-[#1f4d36]' : 'text-[#ad5733]'
+                                }`}
+                              >
+                                {r.predictedIntent}
+                              </td>
+                              <td className="p-2.5 font-mono">{(r.confidence * 100).toFixed(0)}%</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             )}
+
           </div>
         )}
       </div>

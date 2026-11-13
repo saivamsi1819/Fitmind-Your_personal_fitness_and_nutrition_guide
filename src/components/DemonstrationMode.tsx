@@ -22,6 +22,7 @@ import { documentLibrary } from '../retrieval/indexStore';
 import { SAMPLE_DOCUMENTS } from '../retrieval/sampleDocuments';
 import { TfIdfCorpusIndex } from '../retrieval/tfidf';
 import { generatePersonalizedPlan, buildRecommendationTrace } from '../utils/planGenerator';
+import { HighlightedEquipmentText } from './EquipmentText';
 
 // Build benchmark index for sample guidebook queries
 const demoCorpusIndex = new TfIdfCorpusIndex();
@@ -220,9 +221,13 @@ interface ExecutionResult {
 
 interface DemonstrationModeProps {
   onLoadScenarioToChat: (prompt: string, profile: FitnessProfile) => void;
+  onOpenEquipment?: (equipmentId: string) => void;
 }
 
-export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({ onLoadScenarioToChat }) => {
+export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({
+  onLoadScenarioToChat,
+  onOpenEquipment,
+}) => {
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>('demo-1');
   const [executionResults, setExecutionResults] = useState<Record<string, ExecutionResult>>({});
   const [isRunning, setIsRunning] = useState(false);
@@ -292,8 +297,8 @@ export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({ onLoadScen
   const currentResult = executionResults[selectedScenario.id];
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#fbf8f2] px-4 py-6 sm:px-6 lg:px-8 text-[#19211c] font-sans-ui">
-      <div className="mx-auto max-w-6xl space-y-6">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[#fbf8f2] px-4 py-6 sm:px-8 lg:px-12 text-[#19211c] font-sans-ui">
+      <div className="mx-auto max-w-[1360px] space-y-6">
         {/* Header Strip */}
         <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#e8e1d3] pb-5">
@@ -324,7 +329,7 @@ export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({ onLoadScen
           </div>
 
           {/* Scenario Selector Grid */}
-          <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {DEMO_SCENARIOS.map((scenario) => {
               const isSelected = scenario.id === selectedScenario.id;
               const hasRun = Boolean(executionResults[scenario.id]);
@@ -428,7 +433,10 @@ export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({ onLoadScen
                   <div className="pt-1 text-[11px]">
                     <span className="text-[#7d887f]">Equipment:</span>{' '}
                     <span className="text-[#1f4d36] font-semibold">
-                      {selectedScenario.profile.availableEquipment.join(', ')}
+                      <HighlightedEquipmentText
+                        text={selectedScenario.profile.availableEquipment.join(', ')}
+                        onEquipmentClick={onOpenEquipment}
+                      />
                     </span>
                   </div>
                 )}
@@ -528,7 +536,14 @@ export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({ onLoadScen
                     <div className="flex flex-wrap gap-2 text-[#19211c]">
                       <span>
                         Equipment: [
-                        {currentResult.nlpAnalysis.structuredSlots.equipment.join(', ') || 'None'}
+                        {currentResult.nlpAnalysis.structuredSlots.equipment.length > 0 ? (
+                          <HighlightedEquipmentText
+                            text={currentResult.nlpAnalysis.structuredSlots.equipment.join(', ')}
+                            onEquipmentClick={onOpenEquipment}
+                          />
+                        ) : (
+                          'None'
+                        )}
                         ]
                       </span>
                       <span>·</span>
@@ -561,7 +576,7 @@ export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({ onLoadScen
                           key={idx}
                           className="p-3 bg-[#fbf8f2] rounded-xl border border-[#e8e1d3] space-y-1 text-[11px]"
                         >
-                          <div className="flex items-center justify-between text-[#1f4d36] font-semibold">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[#1f4d36] font-semibold">
                             <span>
                               [Citation {idx + 1}] {rp.passage.docTitle} (Page {rp.passage.pageNumber})
                             </span>

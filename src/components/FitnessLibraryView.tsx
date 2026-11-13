@@ -163,10 +163,16 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
     setDenseResult(null);
   };
 
-  const handleClearAll = () => {
-    documentLibrary.clearAllDocuments();
-    setViewingDoc(null);
+  const handleClearUserUploads = () => {
+    documentLibrary.clearUserUploadedDocuments();
+    if (viewingDoc && !viewingDoc.isBuiltIn) setViewingDoc(null);
     setSelectedDocId('all');
+    setTfidfResult(null);
+    setDenseResult(null);
+  };
+
+  const handleRestoreBuiltIns = () => {
+    documentLibrary.restoreBuiltInDocuments();
     setTfidfResult(null);
     setDenseResult(null);
   };
@@ -175,18 +181,22 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
     (sum, doc) => sum + (doc.status === 'ready' ? doc.passages.length : 0),
     0
   );
+  const hasMissingBuiltIns = documentLibrary.hasMissingBuiltInDocuments();
+  const hasUserUploads = documents.some((d) => !d.isBuiltIn);
+  const allChunksPreindexed =
+    totalReadyPassages > 0 && denseState.indexedPassageCount >= totalReadyPassages;
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-8 sm:px-8 bg-[#fbf8f2] text-[#19211c]">
-      <div className="mx-auto max-w-6xl space-y-8">
+    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-8 sm:px-8 lg:px-12 bg-[#fbf8f2] text-[#19211c]">
+      <div className="mx-auto max-w-[1360px] space-y-8">
         {/* Module Header */}
         <div className="space-y-1">
           <div className="text-[11px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
             MODULE C · DUAL EVIDENCE RETRIEVAL
           </div>
-          <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
             <div>
-              <h1 className="font-serif-editorial text-4xl sm:text-5xl font-bold tracking-tight text-[#19211c]">
+              <h1 className="font-serif-editorial text-3xl sm:text-5xl font-bold tracking-tight text-[#19211c]">
                 Document library & citations.
               </h1>
               <p className="mt-2 text-sm text-[#576159] max-w-2xl leading-relaxed">
@@ -253,31 +263,54 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
         {/* Document List */}
         {documents.length > 0 ? (
           <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm space-y-4">
-            <div className="flex items-center justify-between border-b border-[#f4efe4] pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f4efe4] pb-3">
               <h2 className="font-serif-editorial text-xl font-bold text-[#19211c]">
                 Indexed Guidebooks ({documents.length})
               </h2>
-              <button
-                onClick={handleClearAll}
-                className="text-xs text-[#838e85] hover:text-[#ad5733] transition-colors"
-              >
-                Remove all
-              </button>
+              <div className="flex items-center space-x-3">
+                {hasMissingBuiltIns && (
+                  <button
+                    onClick={handleRestoreBuiltIns}
+                    className="text-xs font-medium text-[#1f4d36] hover:underline transition-colors"
+                  >
+                    Restore 5 pre-indexed guides
+                  </button>
+                )}
+                {hasUserUploads && (
+                  <button
+                    onClick={handleClearUserUploads}
+                    className="text-xs text-[#838e85] hover:text-[#ad5733] transition-colors"
+                  >
+                    Remove custom uploads
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="space-y-2">
               {documents.map((doc) => (
                 <div
                   key={doc.id}
-                  className="flex items-center justify-between rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4"
                 >
-                  <div className="flex items-center space-x-3.5">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#eef4f0] text-[#1f4d36]">
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#eef4f0] text-[#1f4d36]">
                       <FileText className="h-5 w-5" />
                     </div>
-                    <div>
-                      <h3 className="text-sm font-semibold text-[#19211c]">{doc.title}</h3>
-                      <p className="text-xs text-[#838e85]">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-[#19211c] truncate">{doc.title}</h3>
+                        <span
+                          className={`text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 ${
+                            doc.isBuiltIn
+                              ? 'bg-[#eef4f0] border-[#d2e3d8] text-[#1f4d36]'
+                              : 'bg-[#fbf8f2] border-[#d9d0bf] text-[#576159]'
+                          }`}
+                        >
+                          {doc.isBuiltIn ? 'Pre-indexed' : 'Uploaded'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#838e85] mt-0.5">
                         {doc.fileType.toUpperCase()} · {(doc.sizeBytes / 1024).toFixed(1)} KB ·{' '}
                         {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'} · {doc.passageCount}{' '}
                         passages
@@ -285,7 +318,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center space-x-2 shrink-0">
                     <button
                       onClick={() => setViewingDoc(viewingDoc?.id === doc.id ? null : doc)}
                       className="rounded-full border border-[#d9d0bf] bg-white px-3 py-1.5 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-colors"
@@ -311,9 +344,11 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                   {(denseState.modelStatus === 'loading' || denseState.isIndexing) && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1f4d36]" />
                   )}
-                  {denseState.modelStatus === 'ready' && !denseState.isIndexing && (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-[#1f4d36]" />
-                  )}
+                  {(denseState.modelStatus === 'ready' || allChunksPreindexed) &&
+                    !denseState.isIndexing &&
+                    denseState.modelStatus !== 'error' && (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#1f4d36]" />
+                    )}
                   {denseState.modelStatus === 'error' && (
                     <AlertTriangle className="h-3.5 w-3.5 text-[#ad5733]" />
                   )}
@@ -376,6 +411,12 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                 <p className="text-[11px] text-[#991b1b]">{denseState.errorMessage}</p>
               )}
 
+              {denseState.modelStatus === 'idle' && allChunksPreindexed && !denseState.isIndexing && (
+                <p className="text-[11px] text-[#576159]">
+                  {denseState.indexedPassageCount} chunk vectors pre-indexed at build time (zero client chunk computation). Only the lightweight query encoder loads locally once on first semantic search.
+                </p>
+              )}
+
               {denseState.modelStatus === 'ready' && !denseState.isIndexing && (
                 <p className="text-[11px] text-[#576159]">
                   Model loaded in-browser ({denseState.backend.toUpperCase()} backend). No document text is sent to external embedding APIs.
@@ -397,18 +438,31 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                   </button>
                 </div>
                 <div className="max-h-60 overflow-y-auto text-xs text-[#576159] leading-relaxed font-mono whitespace-pre-wrap">
-                  {viewingDoc.rawText || viewingDoc.passages.map((p) => p.text).join('\n\n')}
+                  {viewingDoc.rawText ||
+                    viewingDoc.passages
+                      .map((p) => `[Page ${p.pageNumber}] ${p.text}`)
+                      .join('\n\n')}
                 </div>
               </div>
             )}
           </div>
         ) : (
-          <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-8 text-center text-[#838e85] shadow-sm">
-            <FileText className="mx-auto h-8 w-8 text-[#d9d0bf] mb-2" />
-            <p className="text-sm font-semibold text-[#19211c]">No documents currently uploaded</p>
-            <p className="text-xs text-[#576159] mt-1">
-              Upload a fitness PDF, TXT, or MD file above. Results will appear only from your uploaded document(s).
-            </p>
+          <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-8 text-center text-[#838e85] shadow-sm space-y-3">
+            <FileText className="mx-auto h-8 w-8 text-[#d9d0bf]" />
+            <div>
+              <p className="text-sm font-semibold text-[#19211c]">No documents currently active</p>
+              <p className="text-xs text-[#576159] mt-1">
+                Upload a custom PDF, TXT, or MD file above, or restore the 5 pre-indexed evidence guides.
+              </p>
+            </div>
+            {hasMissingBuiltIns && (
+              <button
+                onClick={handleRestoreBuiltIns}
+                className="rounded-full bg-[#1f4d36] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#173b29] transition-colors"
+              >
+                Restore 5 pre-indexed guides
+              </button>
+            )}
           </div>
         )}
 
@@ -430,7 +484,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                   onChange={(e) => setSelectedDocId(e.target.value)}
                   className="rounded-full border border-[#d9d0bf] bg-[#fbf8f2] px-3 py-1.5 text-xs text-[#19211c] focus:border-[#1f4d36] focus:outline-none"
                 >
-                  <option value="all">All uploaded files ({documents.length})</option>
+                  <option value="all">All indexed files ({documents.length})</option>
                   {documents.map((doc) => (
                     <option key={doc.id} value={doc.id}>
                       {doc.title}
@@ -449,7 +503,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                   if (emptyQueryWarning) setEmptyQueryWarning(false);
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                placeholder="Ask or search (try synonyms like 'build arm muscle' or 'sore knees')..."
+                placeholder="Search indexed guides (e.g. 'free sugars intake', '150 minutes physical activity', 'desk stretching breaks')..."
                 className="flex-1 rounded-full border border-[#d9d0bf] bg-[#ffffff] px-4 py-2 text-xs sm:text-sm text-[#19211c] placeholder-[#838e85] focus:border-[#1f4d36] focus:outline-none"
               />
               <button
@@ -466,6 +520,81 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                 Enter a search query first to compare TF-IDF and Dense Embedding results.
               </p>
             )}
+
+            {/* Curated Lexical vs. Semantic Benchmark Queries */}
+            <div className="space-y-1.5">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block">
+                BENCHMARK QUERIES (LEXICAL VS. SEMANTIC STRESS TESTS)
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  {
+                    label: 'Exact Keyword · Sugar & Fat Limits',
+                    query: 'free sugars intake less than 10% total energy saturated fats',
+                  },
+                  {
+                    label: 'Semantic Paraphrase · Desk Movement',
+                    query: 'stretching and movement breaks at an office desk',
+                  },
+                  {
+                    label: 'Paraphrase · Consumer Plate Guide',
+                    query: 'visual food plate model consumer understanding',
+                  },
+                  {
+                    label: 'Negative Control · Out-of-Corpus',
+                    query: 'Russian conjugated squat periodization chart',
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery(preset.query);
+                      const filterId = selectedDocId === 'all' ? undefined : selectedDocId;
+                      void executeDualSearch(preset.query, filterId);
+                    }}
+                    className="rounded-lg border border-[#e8e1d3] bg-[#fbf8f2] px-2.5 py-1 text-[11px] font-medium text-[#576159] hover:border-[#1f4d36] hover:text-[#1f4d36] transition-colors"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Overlap & Agreement Diagnostics Bar */}
+            {tfidfResult &&
+              denseResult &&
+              !isSearchingDense &&
+              !denseResult.errorMessage &&
+              (tfidfResult.rankedPassages.length > 0 || denseResult.rankedPassages.length > 0) && (() => {
+                const tfidfIds = new Set(tfidfResult.rankedPassages.map((r) => r.passage.id));
+                const denseIds = new Set(denseResult.rankedPassages.map((r) => r.passage.id));
+                const sharedCount = Array.from(tfidfIds).filter((id) => denseIds.has(id)).length;
+                const unionSize = new Set([...tfidfIds, ...denseIds]).size;
+                const jaccard = unionSize > 0 ? sharedCount / unionSize : 0;
+
+                return (
+                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-[#ad5733] font-semibold block">
+                        RANK AGREEMENT DIAGNOSTICS
+                      </span>
+                      <span className="text-[#19211c] font-medium">
+                        {sharedCount} shared chunk{sharedCount === 1 ? '' : 's'} in Top 3 ·{' '}
+                        {unionSize - sharedCount} method-unique discoveries
+                      </span>
+                    </div>
+                    <div className="flex items-center space-x-4 font-mono text-[11px] text-[#576159]">
+                      <span>Overlap@3: {sharedCount}/3</span>
+                      <span>Jaccard: {jaccard.toFixed(2)}</span>
+                      <span>
+                        ΔTopScore: {(denseResult.topScore - tfidfResult.topScore >= 0 ? '+' : '')}
+                        {(denseResult.topScore - tfidfResult.topScore).toFixed(3)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
             {/* Side-by-Side Comparison Panels (stacked on mobile, 2 columns on lg+) */}
             {(tfidfResult || denseResult || isSearchingDense) && (
@@ -515,29 +644,53 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                     </p>
                   ) : (
                     <div className="space-y-5">
-                      {tfidfResult?.rankedPassages.map((rp, idx) => (
-                        <div
-                          key={`tfidf-${rp.passage.id}`}
-                          className="border-l-2 border-[#1f4d36] pl-4 py-0.5 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold text-[#1f4d36]">
-                              #{idx + 1} · {rp.passage.docTitle} · Page {rp.passage.pageNumber}
-                            </span>
-                            <span className="font-mono text-[#576159] font-semibold">
-                              Score: {rp.score.toFixed(3)}
-                            </span>
-                          </div>
-                          {rp.matchedTerms.length > 0 && (
-                            <p className="text-[11px] font-mono text-[#838e85]">
-                              Matched terms: {rp.matchedTerms.slice(0, 6).join(', ')}
+                      {tfidfResult?.rankedPassages.map((rp, idx) => {
+                        const inDense = Boolean(
+                          denseResult &&
+                            !denseResult.errorMessage &&
+                            denseResult.rankedPassages.some((d) => d.passage.id === rp.passage.id)
+                        );
+                        return (
+                          <div
+                            key={`tfidf-${rp.passage.id}`}
+                            className="border-l-2 border-[#1f4d36] pl-4 py-0.5 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-[#1f4d36]">
+                                #{idx + 1} · {rp.passage.docTitle} · Page {rp.passage.pageNumber}
+                              </span>
+                              <div className="flex items-center space-x-2">
+                                {denseResult && !denseResult.errorMessage && (
+                                  <span className="text-[10px] font-mono text-[#838e85]">
+                                    {inDense ? 'Shared Top-3' : 'Lexical-only'}
+                                  </span>
+                                )}
+                                <span className="font-mono text-[#576159] font-semibold">
+                                  Score: {rp.score.toFixed(3)}
+                                </span>
+                              </div>
+                            </div>
+                            {rp.termContributions.length > 0 ? (
+                              <p className="text-[11px] font-mono text-[#838e85]">
+                                Term weights:{' '}
+                                {rp.termContributions
+                                  .slice(0, 4)
+                                  .map((tc) => `${tc.term} (+${tc.product.toFixed(3)})`)
+                                  .join(' · ')}
+                              </p>
+                            ) : (
+                              rp.matchedTerms.length > 0 && (
+                                <p className="text-[11px] font-mono text-[#838e85]">
+                                  Matched terms: {rp.matchedTerms.slice(0, 6).join(', ')}
+                                </p>
+                              )
+                            )}
+                            <p className="text-sm text-[#19211c] leading-relaxed whitespace-pre-line">
+                              {rp.passage.text}
                             </p>
-                          )}
-                          <p className="text-sm text-[#19211c] leading-relaxed whitespace-pre-line">
-                            {rp.passage.text}
-                          </p>
-                        </div>
-                      ))}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -621,27 +774,39 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                         </p>
                       ) : (
                         <div className="space-y-5">
-                          {denseResult.rankedPassages.map((rp, idx) => (
-                            <div
-                              key={`dense-${rp.passage.id}`}
-                              className="border-l-2 border-[#ad5733] pl-4 py-0.5 space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between text-xs">
-                                <span className="font-semibold text-[#1f4d36]">
-                                  #{idx + 1} · {rp.passage.docTitle} · Page {rp.passage.pageNumber}
-                                </span>
-                                <span className="font-mono text-[#576159] font-semibold">
-                                  Score: {rp.score.toFixed(3)}
-                                </span>
+                          {denseResult.rankedPassages.map((rp, idx) => {
+                            const inTfidf = Boolean(
+                              tfidfResult?.rankedPassages.some((t) => t.passage.id === rp.passage.id)
+                            );
+                            return (
+                              <div
+                                key={`dense-${rp.passage.id}`}
+                                className="border-l-2 border-[#ad5733] pl-4 py-0.5 space-y-1.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <span className="font-semibold text-[#1f4d36]">
+                                    #{idx + 1} · {rp.passage.docTitle} · Page {rp.passage.pageNumber}
+                                  </span>
+                                  <div className="flex items-center space-x-2">
+                                    {tfidfResult && (
+                                      <span className="text-[10px] font-mono text-[#838e85]">
+                                        {inTfidf ? 'Shared Top-3' : 'Semantic-only'}
+                                      </span>
+                                    )}
+                                    <span className="font-mono text-[#576159] font-semibold">
+                                      Score: {rp.score.toFixed(3)}
+                                    </span>
+                                  </div>
+                                </div>
+                                <p className="text-[11px] font-mono text-[#838e85]">
+                                  Semantic vector match · 384-dim cosine similarity
+                                </p>
+                                <p className="text-sm text-[#19211c] leading-relaxed whitespace-pre-line">
+                                  {rp.passage.text}
+                                </p>
                               </div>
-                              <p className="text-[11px] font-mono text-[#838e85]">
-                                Semantic vector match · 384-dim cosine similarity
-                              </p>
-                              <p className="text-sm text-[#19211c] leading-relaxed whitespace-pre-line">
-                                {rp.passage.text}
-                              </p>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </>

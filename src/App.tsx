@@ -14,15 +14,19 @@ import {
   FitnessPlan,
   RetrievalMethod,
   RetrievalResult,
-  DenseIndexState,
 } from './types';
 import { analyzeText } from './nlp/pipeline';
 import { documentLibrary } from './retrieval/indexStore';
 import { PlanManager } from './components/PlanManager';
 import { Phase4TestSuite } from './components/Phase4TestSuite';
-import { EvaluationDashboard } from './components/EvaluationDashboard';
 import { DemonstrationMode } from './components/DemonstrationMode';
-import { generatePersonalizedPlan, buildRecommendationTrace } from './utils/planGenerator';
+import { VisualGuideView } from './components/VisualGuideView';
+import { HighlightedEquipmentText } from './components/EquipmentText';
+import {
+  generatePersonalizedPlan,
+  buildRecommendationTrace,
+  buildPlanFromCoachSuggestion,
+} from './utils/planGenerator';
 
 const INITIAL_PROFILE: FitnessProfile = {
   primaryGoal: '',
@@ -74,18 +78,12 @@ export default function App() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [lastUserPrompt, setLastUserPrompt] = useState<string | null>(null);
-  const [retrievalMethod, setRetrievalMethod] = useState<RetrievalMethod>('tfidf');
-  const [uploadedDocCount, setUploadedDocCount] = useState<number>(() =>
-    documentLibrary.getAllDocuments().length
-  );
-  const [denseState, setDenseState] = useState<DenseIndexState>(() =>
-    documentLibrary.getDenseState()
-  );
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
-    return !profile.primaryGoal;
-  });
+  const [showIntroOverview, setShowIntroOverview] = useState<boolean>(true);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [focusedEquipmentId, setFocusedEquipmentId] = useState<string | null>(null);
+  const [visualReturnTab, setVisualReturnTab] = useState<ActiveTab | null>(null);
 
   const [currentPlan, setCurrentPlan] = useState<FitnessPlan | null>(() => {
     try {
@@ -142,30 +140,13 @@ export default function App() {
     }
   }, [previousPlan]);
 
-  // Subscribe to document library & dense embedding engine status
-  useEffect(() => {
-    setUploadedDocCount(documentLibrary.getAllDocuments().length);
-    setDenseState(documentLibrary.getDenseState());
-
-    const unsubDocs = documentLibrary.subscribe(() => {
-      setUploadedDocCount(documentLibrary.getAllDocuments().length);
-    });
-    const unsubDense = documentLibrary.subscribeDenseState((next) => {
-      setDenseState(next);
-    });
-
-    return () => {
-      unsubDocs();
-      unsubDense();
-    };
-  }, []);
-
   // Send message to server Gemini endpoint
   const handleSendMessage = async (text: string) => {
     if (!text.trim() || isLoading) return;
 
     setLastUserPrompt(text);
-    const activeMethod = retrievalMethod;
+    setShowOnboarding(false);
+    setShowIntroOverview(false);
     const nlpAnalysis = analyzeText(text, profile);
 
     const userMessage: ChatMessage = {
@@ -187,12 +168,21 @@ export default function App() {
     let lastErrorDetail = 'Server communication error';
 
     try {
-      // Phase 3 Retrieval: Execute strictly the selected retrieval pipeline (TF-IDF OR Dense)
-      let retrievalResult: RetrievalResult;
-      if (activeMethod === 'dense') {
-        retrievalResult = await documentLibrary.queryDense(text, 3, 0.25);
-      } else {
-        retrievalResult = documentLibrary.query(text, 3, 0.12);
+      // Phase 3 Retrieval: Silently use Dense Embeddings when already indexed locally, else TF-IDF
+      let activeMethod: RetrievalMethod = 'tfidf';
+      let retrievalResult: RetrievalResult = documentLibrary.query(text, 3, 0.12);
+      const denseState = documentLibrary.getDenseState();
+
+      if (
+        documentLibrary.getAllDocuments().length > 0 &&
+        denseState.modelStatus === 'ready' &&
+        denseState.indexedPassageCount > 0
+      ) {
+        const denseResult = await documentLibrary.queryDense(text, 3, 0.25);
+        if (!denseResult.errorMessage && denseResult.rankedPassages.length > 0 && !denseResult.isBelowThreshold) {
+          retrievalResult = denseResult;
+          activeMethod = 'dense';
+        }
       }
 
       const hasRelevantPassages =
@@ -268,8 +258,22 @@ export default function App() {
               citations
             );
 
-            // Automatically bootstrap or align active plan if user discusses workout plans
-            if (!currentPlan || nlpAnalysis.intent.intent === 'workout_plan') {
+            // Sync coach-suggested workout directly into Workout Plan whenever coach proposes exercises/routines
+            const coachSuggestedPlan = buildPlanFromCoachSuggestion({
+              suggestedPlan: data.suggestedPlan || null,
+              coachMarkdown: data.message.content,
+              profile,
+              userPrompt: text,
+              retrievedCitations: citations,
+              previousVersion: currentPlan?.version || 0,
+            });
+
+            if (coachSuggestedPlan) {
+              if (currentPlan) {
+                setPreviousPlan(currentPlan);
+              }
+              setCurrentPlan(coachSuggestedPlan);
+            } else if (!currentPlan && nlpAnalysis.intent.intent === 'workout_plan') {
               const freshPlan = generatePersonalizedPlan({
                 profile,
                 userPrompt: text,
@@ -277,9 +281,7 @@ export default function App() {
                 detectedEquipment: nlpAnalysis.structuredSlots.equipment,
                 retrievedCitations: citations,
               });
-              if (!currentPlan) {
-                setCurrentPlan(freshPlan);
-              }
+              setCurrentPlan(freshPlan);
             }
 
             const assistantMsg: ChatMessage = {
@@ -293,6 +295,7 @@ export default function App() {
               retrievalResult: hasRelevantPassages ? retrievalResult : undefined,
               citations: hasRelevantPassages ? citations : undefined,
               recommendationTrace,
+              ...(coachSuggestedPlan ? { planSnapshot: coachSuggestedPlan } : {}),
             };
             setMessages((prev) => [...prev, assistantMsg]);
             success = true;
@@ -346,6 +349,7 @@ export default function App() {
   const handleOnboardingComplete = (newProfile: FitnessProfile) => {
     setProfile(newProfile);
     setShowOnboarding(false);
+    setShowIntroOverview(false);
 
     // Bootstrap personalized plan
     const newPlan = generatePersonalizedPlan({ profile: newProfile });
@@ -366,7 +370,7 @@ export default function App() {
 - **Available Equipment:** ${newProfile.availableEquipment.length > 0 ? newProfile.availableEquipment.join(', ') : 'Bodyweight only'}
 ${newProfile.injuriesOrLimitations ? `- **Health/Joint Precautions:** ${newProfile.injuriesOrLimitations}` : ''}
 
-I have configured your personalized weekly workout routine in the **Active Plan** tab. I will adapt all routine programming, rest intervals, and exercise selections to this profile. You can edit this anytime by clicking **Fitness Profile** in the top navigation.
+I have configured your personalized weekly workout routine in the **Workout Plan** tab. I will adapt all routine programming, rest intervals, and exercise selections to this profile. You can edit this anytime from the **Profile** tab.
 
 What would you like to focus on first today?`,
       timestamp: new Date().toISOString(),
@@ -384,46 +388,80 @@ What would you like to focus on first today?`,
       setProfile(INITIAL_PROFILE);
       setCurrentPlan(null);
       setPreviousPlan(null);
-      setShowOnboarding(true);
-      documentLibrary.clearAllDocuments();
+      documentLibrary.resetToDefaults();
       sessionStorage.removeItem('fitmind_profile');
       sessionStorage.removeItem('fitmind_plan');
       sessionStorage.removeItem('fitmind_prev_plan');
       sessionStorage.removeItem('fitmind_user_uploaded_documents');
+      sessionStorage.removeItem('fitmind_dismissed_builtin_documents');
     }
     sessionStorage.removeItem('fitmind_chat');
+    setShowOnboarding(false);
+    setShowIntroOverview(true);
     setActiveTab('chat');
   };
 
+  const TAB_LABELS: Record<ActiveTab, string> = {
+    chat: 'Overview & Chat',
+    plan: 'Workout Plan',
+    'visual-guide': 'Visual Guide',
+    'nlp-lab': 'NLP Lab',
+    library: 'Library',
+    demo: 'Demo Mode',
+    'test-suite': 'Test Suite',
+    profile: 'Profile',
+  };
+
+  const handleOpenEquipment = (equipmentId: string, sourceTab?: ActiveTab) => {
+    const returnSource = sourceTab || activeTab;
+    setVisualReturnTab(returnSource !== 'visual-guide' ? returnSource : null);
+    setFocusedEquipmentId(equipmentId);
+    setShowOnboarding(false);
+    setIsProfileModalOpen(false);
+    setActiveTab('visual-guide');
+  };
+
+  const hasConversationHistory = messages.length > 1;
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#fbf8f2] font-sans-ui text-[#19211c] antialiased selection:bg-[#1f4d36] selection:text-white">
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#fbf8f2] font-sans-ui text-[#19211c] antialiased selection:bg-[#1f4d36] selection:text-white">
       {/* Top Header */}
       <Header
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={(tab) => {
+          setActiveTab(tab);
+          setShowOnboarding(false);
+          if (tab === 'chat') {
+            setShowIntroOverview(!hasConversationHistory);
+          }
+        }}
         profile={profile}
         onOpenResetModal={() => setIsResetModalOpen(true)}
+        onLogoClick={() => {
+          setActiveTab('chat');
+          setShowOnboarding(false);
+          setShowIntroOverview(true);
+          setIsProfileModalOpen(false);
+          setIsResetModalOpen(false);
+        }}
       />
 
       {/* Main Body */}
-      <main className="relative flex flex-1 flex-col overflow-hidden">
+      <main className="relative flex flex-1 min-h-0 flex-col overflow-hidden">
         {activeTab === 'chat' && (
-          <div className="flex h-full flex-col">
-            {/* Conversational Onboarding Flow */}
-            {showOnboarding && (
-              <div className="border-b border-[#e8e1d3] bg-[#fbf8f2] px-4 py-4 sm:px-6">
-                <div className="mx-auto max-w-4xl">
-                  <OnboardingFlow
-                    currentProfile={profile}
-                    onComplete={handleOnboardingComplete}
-                    onDismiss={() => setShowOnboarding(false)}
-                  />
-                </div>
+          showOnboarding ? (
+            <div className="flex-1 min-h-0 overflow-y-auto bg-[#fbf8f2] px-4 py-8 sm:px-8 lg:px-12">
+              <div className="mx-auto max-w-5xl">
+                <OnboardingFlow
+                  currentProfile={profile}
+                  onComplete={handleOnboardingComplete}
+                  onDismiss={() => setShowOnboarding(false)}
+                  onOpenEquipment={(id) => handleOpenEquipment(id, 'chat')}
+                />
               </div>
-            )}
-
-            {/* Chat conversation */}
-            <div className="flex-1 overflow-hidden">
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 overflow-hidden">
               <ChatArea
                 messages={messages}
                 isLoading={isLoading}
@@ -433,19 +471,18 @@ What would you like to focus on first today?`,
                 onOpenProfile={() => setIsProfileModalOpen(true)}
                 onStartOnboarding={() => setShowOnboarding(true)}
                 showOnboardingBanner={showOnboarding}
+                showIntroOverview={showIntroOverview}
+                onResumeConversation={() => setShowIntroOverview(false)}
                 onOpenNlpLab={(query) => {
                   if (query) setLastUserPrompt(query);
                   setActiveTab('nlp-lab');
                 }}
                 onOpenLibrary={() => setActiveTab('library')}
                 onOpenPlan={() => setActiveTab('plan')}
-                retrievalMethod={retrievalMethod}
-                onChangeRetrievalMethod={setRetrievalMethod}
-                uploadedDocCount={uploadedDocCount}
-                denseState={denseState}
+                onOpenEquipment={(id) => handleOpenEquipment(id, 'chat')}
               />
             </div>
-          </div>
+          )
         )}
 
         {activeTab === 'plan' && (
@@ -463,34 +500,77 @@ What would you like to focus on first today?`,
               setProfile(updated);
             }}
             onNavigateToChat={(prefilledQuery) => {
+              setShowOnboarding(false);
+              setShowIntroOverview(false);
+              setActiveTab('chat');
               if (prefilledQuery) {
                 handleSendMessage(prefilledQuery);
               }
-              setActiveTab('chat');
             }}
             onNavigateToLibrary={() => setActiveTab('library')}
+            onOpenEquipment={(id) => handleOpenEquipment(id, 'plan')}
+          />
+        )}
+
+        {activeTab === 'visual-guide' && (
+          <VisualGuideView
+            focusedVisualId={focusedEquipmentId}
+            onSelectVisualFocus={setFocusedEquipmentId}
+            returnTabLabel={visualReturnTab ? TAB_LABELS[visualReturnTab] : null}
+            onReturnBack={
+              visualReturnTab
+                ? () => {
+                    setActiveTab(visualReturnTab);
+                  }
+                : undefined
+            }
+            onAskCoachAboutItem={(item) => {
+              setShowOnboarding(false);
+              setShowIntroOverview(false);
+              setActiveTab('chat');
+              if (item.kind === 'exercise') {
+                handleSendMessage(
+                  `Can you explain proper form cues, common mistakes to avoid, and joint-friendly regressions for ${item.name}?`
+                );
+              } else {
+                handleSendMessage(
+                  `What exercises can I perform using ${item.name}, and what form and safety cues should I keep in mind?`
+                );
+              }
+            }}
           />
         )}
 
         {activeTab === 'test-suite' && <Phase4TestSuite />}
 
         {activeTab === 'profile' && (
-          <div className="flex-1 overflow-y-auto px-4 py-8 sm:px-8 bg-[#fbf8f2]">
-            <div className="mx-auto max-w-4xl space-y-6">
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-8 sm:px-8 lg:px-12 bg-[#fbf8f2]">
+            <div className="mx-auto max-w-[1360px] space-y-6">
               <div className="space-y-1">
                 <div className="text-[11px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
                   MEMBER PARAMETERS · ATHLETIC PROFILE
                 </div>
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-4">
-                  <h1 className="font-serif-editorial text-4xl font-bold tracking-tight text-[#19211c]">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <h1 className="font-serif-editorial text-3xl sm:text-4xl font-bold tracking-tight text-[#19211c]">
                     Your coaching parameters.
                   </h1>
-                  <button
-                    onClick={() => setIsProfileModalOpen(true)}
-                    className="flex items-center space-x-1.5 rounded-full bg-[#1f4d36] px-5 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#173b29] transition-all"
-                  >
-                    <span>Edit parameters</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => {
+                        setActiveTab('chat');
+                        setShowOnboarding(true);
+                      }}
+                      className="flex items-center space-x-1.5 rounded-full border border-[#d9d0bf] bg-white px-4 py-2 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-all"
+                    >
+                      <span>6-Step Wizard</span>
+                    </button>
+                    <button
+                      onClick={() => setIsProfileModalOpen(true)}
+                      className="flex items-center space-x-1.5 rounded-full bg-[#1f4d36] px-5 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#173b29] transition-all"
+                    >
+                      <span>Edit parameters</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -501,7 +581,7 @@ What would you like to focus on first today?`,
                     <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
                       Primary Goal
                     </span>
-                    <p className="mt-1 font-serif-editorial text-xl font-bold text-[#19211c]">
+                    <p className="mt-1 font-serif-editorial text-xl font-bold text-[#19211c] capitalize">
                       {profile.primaryGoal ? profile.primaryGoal.replace(/_/g, ' ') : 'Not yet set'}
                     </p>
                   </div>
@@ -510,7 +590,7 @@ What would you like to focus on first today?`,
                     <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
                       Experience Level
                     </span>
-                    <p className="mt-1 font-serif-editorial text-xl font-bold text-[#19211c]">
+                    <p className="mt-1 font-serif-editorial text-xl font-bold text-[#19211c] capitalize">
                       {profile.experienceLevel ? profile.experienceLevel : 'Not yet set'}
                     </p>
                   </div>
@@ -528,7 +608,7 @@ What would you like to focus on first today?`,
                     <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
                       Workout Location
                     </span>
-                    <p className="mt-1 font-serif-editorial text-xl font-bold text-[#19211c]">
+                    <p className="mt-1 font-serif-editorial text-xl font-bold text-[#19211c] capitalize">
                       {profile.workoutLocation ? profile.workoutLocation.replace(/_/g, ' ') : 'Commercial Gym'}
                     </p>
                   </div>
@@ -544,7 +624,10 @@ What would you like to focus on first today?`,
                             key={eq}
                             className="rounded-full bg-[#ffffff] border border-[#d9d0bf] px-3 py-1 text-xs text-[#19211c] font-medium"
                           >
-                            {eq}
+                            <HighlightedEquipmentText
+                              text={eq}
+                              onEquipmentClick={(id) => handleOpenEquipment(id, 'profile')}
+                            />
                           </span>
                         ))
                       ) : (
@@ -574,7 +657,11 @@ What would you like to focus on first today?`,
 
                 <div className="mt-6 flex justify-end">
                   <button
-                    onClick={() => setActiveTab('chat')}
+                    onClick={() => {
+                      setShowOnboarding(false);
+                      setShowIntroOverview(!hasConversationHistory);
+                      setActiveTab('chat');
+                    }}
                     className="rounded-full bg-[#1f4d36] px-5 py-2 text-xs font-medium text-white hover:bg-[#173b29] transition-all"
                   >
                     Go to Coach Chat
@@ -595,15 +682,16 @@ What would you like to focus on first today?`,
 
         {activeTab === 'library' && <FitnessLibraryView onBackToChat={() => setActiveTab('chat')} />}
 
-        {activeTab === 'evaluation' && <EvaluationDashboard />}
-
         {activeTab === 'demo' && (
           <DemonstrationMode
             onLoadScenarioToChat={(prompt, scenarioProfile) => {
               setProfile(scenarioProfile);
+              setShowOnboarding(false);
+              setShowIntroOverview(false);
               setActiveTab('chat');
               handleSendMessage(prompt);
             }}
+            onOpenEquipment={(id) => handleOpenEquipment(id, 'demo')}
           />
         )}
       </main>

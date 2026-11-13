@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Calendar,
   Clock,
@@ -10,9 +10,12 @@ import {
   Dumbbell,
   Shield,
   RotateCcw,
+  Eye,
 } from 'lucide-react';
 import { FitnessPlan, FitnessProfile, PlanVersionDiff, UserFeedback, FitnessGoal, ExperienceLevel } from '../types';
 import { adjustPlanWithFeedback, generatePersonalizedPlan } from '../utils/planGenerator';
+import { HighlightedEquipmentText } from './EquipmentText';
+import { findExerciseByTerm } from '../utils/visualCatalog';
 
 interface PlanManagerProps {
   currentPlan: FitnessPlan | null;
@@ -22,6 +25,7 @@ interface PlanManagerProps {
   onUpdateProfile: (updated: FitnessProfile) => void;
   onNavigateToChat: (prefilledQuery?: string) => void;
   onNavigateToLibrary: () => void;
+  onOpenEquipment?: (equipmentId: string) => void;
 }
 
 export const PlanManager: React.FC<PlanManagerProps> = ({
@@ -31,6 +35,7 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
   profile,
   onUpdateProfile,
   onNavigateToChat,
+  onOpenEquipment,
 }) => {
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
   const [isExplanationOpen, setIsExplanationOpen] = useState(true);
@@ -45,6 +50,23 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
   const [editEquipment, setEditEquipment] = useState<string[]>(profile.availableEquipment || ['Bodyweight']);
 
   const activePlan = currentPlan || generatePersonalizedPlan({ profile });
+
+  useEffect(() => {
+    setEditGoal(profile.primaryGoal || 'general_fitness');
+    setEditDays(profile.trainingDaysPerWeek || 3);
+    setEditLevel(profile.experienceLevel || 'beginner');
+    setEditEquipment(profile.availableEquipment || ['Bodyweight']);
+  }, [profile]);
+
+  useEffect(() => {
+    setSelectedDayIndex(0);
+  }, [activePlan.id]);
+
+  useEffect(() => {
+    if (selectedDayIndex >= activePlan.sessions.length) {
+      setSelectedDayIndex(0);
+    }
+  }, [activePlan.sessions.length, selectedDayIndex]);
 
   const handleApplyFeedback = (type: UserFeedback['type'], notes?: string) => {
     const { updatedPlan, diff } = adjustPlanWithFeedback(activePlan, type, profile, notes);
@@ -76,21 +98,39 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
   const currentSession = activePlan.sessions[selectedDayIndex] || activePlan.sessions[0];
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#fbf8f2] px-4 py-8 sm:px-8 text-[#19211c]">
-      <div className="mx-auto max-w-5xl space-y-8">
-        {/* Module Header (Matches Screenshot 2 Module header) */}
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[#fbf8f2] px-4 py-8 sm:px-8 lg:px-12 text-[#19211c]">
+      <div className="mx-auto max-w-[1360px] space-y-8">
+        {/* Module Header */}
         <div className="space-y-2">
           <div className="text-[11px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
-            MODULE B · WORKOUT ARCHITECTURE
+            {activePlan.suggestedByCoach
+              ? `COACH-SUGGESTED ROUTINE · VERSION ${activePlan.version}`
+              : 'MODULE B · WORKOUT ARCHITECTURE'}
           </div>
-          <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
             <div>
-              <h1 className="font-serif-editorial text-4xl sm:text-5xl font-bold tracking-tight text-[#19211c]">
-                Training schedule & exercises.
+              <h1 className="font-serif-editorial text-3xl sm:text-5xl font-bold tracking-tight text-[#19211c]">
+                {activePlan.suggestedByCoach ? activePlan.title : 'Training schedule & exercises.'}
               </h1>
               <p className="mt-2 text-sm text-[#576159] max-w-2xl leading-relaxed">
-                Every session is structured with dynamic warm-ups, calibrated working sets, 2-RIR progression, and targeted modifications.
+                {activePlan.suggestedByCoach ? (
+                  <HighlightedEquipmentText
+                    text={activePlan.description}
+                    onEquipmentClick={onOpenEquipment}
+                  />
+                ) : (
+                  'Every session is structured with dynamic warm-ups, calibrated working sets, 2-RIR progression, and targeted modifications.'
+                )}
               </p>
+              {activePlan.coachSummary && (
+                <p className="mt-1.5 text-xs font-mono text-[#1f4d36]">
+                  <HighlightedEquipmentText
+                    text={activePlan.coachSummary}
+                    onEquipmentClick={onOpenEquipment}
+                    variant="subtle"
+                  />
+                </p>
+              )}
             </div>
 
             <div className="flex items-center space-x-2 shrink-0">
@@ -202,15 +242,15 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
           </div>
         )}
 
-        {/* Days Tab Bar (Matches Screenshot 2 tabs) */}
-        <div className="flex items-center space-x-2 border-b border-[#e8e1d3] pb-1 overflow-x-auto">
+        {/* Days Tab Bar */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#e8e1d3] pb-3">
           {activePlan.sessions.map((session, idx) => {
             const isSelected = idx === selectedDayIndex;
             return (
               <button
                 key={session.id}
                 onClick={() => setSelectedDayIndex(idx)}
-                className={`py-2 px-4 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
+                className={`py-2 px-4 rounded-lg text-xs font-medium transition-all ${
                   isSelected
                     ? 'bg-[#1f4d36] text-white font-semibold shadow-sm'
                     : 'text-[#576159] hover:bg-[#f4efe4] hover:text-[#19211c]'
@@ -222,9 +262,10 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
           })}
         </div>
 
-        {/* Exercise Cards Grid (Styled exactly like Screenshot 2 "Room & lab cards") */}
+        {/* Exercise Cards Grid */}
+        {currentSession && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between text-xs text-[#838e85]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#838e85]">
             <span className="font-mono text-[11px] uppercase tracking-wider">
               {currentSession.exercises.length} EXERCISES IN THIS SESSION · ~{currentSession.estimatedDurationMinutes} MINS
             </span>
@@ -232,21 +273,57 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {currentSession.exercises.map((exercise, idx) => (
+            {currentSession.exercises.map((exercise, idx) => {
+              const matchedFormVisual = findExerciseByTerm(exercise.name);
+              return (
               <div
                 key={exercise.id}
                 className="flex flex-col justify-between rounded-2xl border border-[#e8e1d3] bg-[#ffffff] overflow-hidden shadow-sm hover:border-[#1f4d36] transition-all group"
               >
-                {/* Visual Header Illustration Box (Matches the sage-green illustration card in screenshot) */}
-                <div className="bg-[#eef4f0] p-6 text-center border-b border-[#e8e1d3]">
-                  <span className="font-mono text-[10px] text-[#1f4d36] font-semibold tracking-wider uppercase block mb-2">
-                    EXERCISE 0{idx + 1}
-                  </span>
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-[#ffffff] text-[#1f4d36] shadow-sm mb-2">
-                    <Dumbbell className="h-6 w-6" />
+                {/* Visual Header Illustration Box */}
+                <div className="bg-[#eef4f0] p-5 text-center border-b border-[#e8e1d3]">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-mono text-[10px] text-[#1f4d36] font-semibold tracking-wider uppercase">
+                      EXERCISE 0{idx + 1}
+                    </span>
+                    {matchedFormVisual && onOpenEquipment && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenEquipment(matchedFormVisual.id)}
+                        className="inline-flex items-center space-x-1 rounded-full bg-white border border-[#d2e3d7] px-2.5 py-0.5 text-[10px] font-mono font-semibold text-[#ad5733] hover:border-[#ad5733] transition-colors"
+                        title={`Open ${matchedFormVisual.name} in Visual Guide`}
+                      >
+                        <Eye className="h-3 w-3" />
+                        <span>Proper Form</span>
+                      </button>
+                    )}
                   </div>
-                  <span className="text-[11px] text-[#576159] font-medium">
-                    {exercise.targetMuscles.join(', ')}
+
+                  {matchedFormVisual ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenEquipment?.(matchedFormVisual.id)}
+                      className="mx-auto mb-2.5 flex h-40 w-full items-center justify-center rounded-xl bg-white border border-[#d2e3d7] p-2 overflow-hidden shadow-sm hover:border-[#ad5733] transition-colors cursor-pointer"
+                      title={`Inspect ${matchedFormVisual.name} proper form`}
+                    >
+                      <img
+                        src={matchedFormVisual.imagePath}
+                        alt={`${exercise.name} proper form`}
+                        loading="lazy"
+                        className="max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                    </button>
+                  ) : (
+                    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-[#ffffff] text-[#1f4d36] shadow-sm mb-2">
+                      <Dumbbell className="h-6 w-6" />
+                    </div>
+                  )}
+
+                  <span className="text-[11px] text-[#576159] font-medium block">
+                    {(exercise.targetMuscles && exercise.targetMuscles.length > 0
+                      ? exercise.targetMuscles
+                      : ['Full Body']
+                    ).join(', ')}
                   </span>
                 </div>
 
@@ -255,7 +332,10 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
                   <div>
                     <div className="flex items-center justify-between text-xs text-[#838e85] mb-1">
                       <span className="font-mono uppercase text-[10px] text-[#ad5733] font-semibold">
-                        {exercise.equipment}
+                        <HighlightedEquipmentText
+                          text={exercise.equipment}
+                          onEquipmentClick={onOpenEquipment}
+                        />
                       </span>
                       <span className="rounded-md bg-[#f4efe4] px-2 py-0.5 text-[10px] text-[#576159] font-medium">
                         Standard
@@ -263,10 +343,18 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
                     </div>
 
                     <h3 className="font-serif-editorial text-2xl font-bold text-[#19211c] leading-tight">
-                      {exercise.name}
+                      <HighlightedEquipmentText
+                        text={exercise.name}
+                        onEquipmentClick={onOpenEquipment}
+                        variant="subtle"
+                      />
                     </h3>
                     <p className="text-xs text-[#576159] mt-1.5 leading-relaxed">
-                      {exercise.purpose}
+                      <HighlightedEquipmentText
+                        text={exercise.purpose}
+                        onEquipmentClick={onOpenEquipment}
+                        variant="subtle"
+                      />
                     </p>
                   </div>
 
@@ -287,13 +375,33 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
                     </div>
                   </div>
 
+                  {/* Technique Cue */}
+                  {exercise.techniqueReminders && (
+                    <div className="rounded-xl bg-[#eef4f0]/60 border border-[#d2e3d7] p-3 text-xs space-y-1">
+                      <span className="text-[10px] font-mono uppercase text-[#1f4d36] font-semibold block">
+                        TECHNIQUE CUE:
+                      </span>
+                      <p className="text-[11px] text-[#19211c] leading-snug">
+                        <HighlightedEquipmentText
+                          text={exercise.techniqueReminders}
+                          onEquipmentClick={onOpenEquipment}
+                          variant="subtle"
+                        />
+                      </p>
+                    </div>
+                  )}
+
                   {/* Modification Pill */}
                   <div className="rounded-xl bg-[#fbf8f2] border border-[#e8e1d3] p-3 text-xs space-y-1">
                     <span className="text-[10px] font-mono uppercase text-[#ad5733] font-semibold block">
                       JOINT-SAFE MODIFICATION:
                     </span>
                     <p className="text-[11px] text-[#576159] leading-snug">
-                      {exercise.modification}
+                      <HighlightedEquipmentText
+                        text={exercise.modification}
+                        onEquipmentClick={onOpenEquipment}
+                        variant="subtle"
+                      />
                     </p>
                   </div>
 
@@ -313,9 +421,11 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
+        )}
 
         {/* Scientific Rationale & Progression Guidelines */}
         <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm space-y-6">

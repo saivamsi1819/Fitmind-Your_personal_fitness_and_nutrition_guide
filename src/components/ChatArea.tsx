@@ -9,11 +9,12 @@ import {
   ChevronDown,
   ChevronUp,
   ArrowRight,
-  Loader2,
   BookOpen,
 } from 'lucide-react';
-import { ChatMessage, FitnessProfile, RetrievalMethod, DenseIndexState } from '../types';
+import { ChatMessage, FitnessProfile } from '../types';
 import { MarkdownRenderer } from '../utils/markdownRenderer';
+import { HighlightedEquipmentText } from './EquipmentText';
+import { documentLibrary } from '../retrieval/indexStore';
 
 interface ChatAreaProps {
   messages: ChatMessage[];
@@ -24,13 +25,12 @@ interface ChatAreaProps {
   onOpenProfile: () => void;
   onStartOnboarding: () => void;
   showOnboardingBanner: boolean;
+  showIntroOverview: boolean;
+  onResumeConversation?: () => void;
   onOpenNlpLab?: (query?: string) => void;
   onOpenLibrary?: () => void;
   onOpenPlan?: () => void;
-  retrievalMethod: RetrievalMethod;
-  onChangeRetrievalMethod: (method: RetrievalMethod) => void;
-  uploadedDocCount: number;
-  denseState: DenseIndexState;
+  onOpenEquipment?: (equipmentId: string) => void;
 }
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -40,18 +40,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onRetry,
   profile,
   onStartOnboarding,
+  showIntroOverview,
+  onResumeConversation,
   onOpenLibrary,
   onOpenPlan,
-  retrievalMethod,
-  onChangeRetrievalMethod,
-  uploadedDocCount,
-  denseState,
+  onOpenEquipment,
 }) => {
   const [inputText, setInputText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedNlpIds, setExpandedNlpIds] = useState<Record<string, boolean>>({});
   const [expandedCitationIds, setExpandedCitationIds] = useState<Record<string, boolean>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
@@ -59,8 +59,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   };
 
   useEffect(() => {
-    scrollToBottom('smooth');
-  }, [messages, isLoading]);
+    if (showIntroOverview) {
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      scrollToBottom('smooth');
+    }
+  }, [messages, isLoading, showIntroOverview]);
 
   const handleSend = () => {
     const trimmed = inputText.trim();
@@ -86,21 +90,47 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   };
 
   const starters = [
-    'Build a 3-day hypertrophy program tailored to my equipment',
-    'How should I structure protein intake across my meals for muscle recovery?',
-    'What are joint-safe exercise substitutions for lower back stiffness?',
-    'How do I distinguish rest between sets from inter-session recovery?',
+    'What do WHO and FAO healthy diet guidelines recommend for daily sugars, fats, and carbohydrates?',
+    'How much weekly moderate and vigorous physical activity do adults need according to Everybody Active, Every Day?',
+    'Suggest practical workplace desk physical activity breaks from the CDC resource guide',
+    'Build a 3-day hypertrophy and joint-safe strength routine tailored to my equipment',
   ];
+  const indexedDocs = documentLibrary.getAllDocuments();
 
-  const hasUserMessages = messages.some((m) => m.role === 'user');
+  const hasConversation = messages.length > 1;
+  const shouldShowIntro = showIntroOverview;
+
+  const daysPerWeek = profile.trainingDaysPerWeek || 3;
+  const activeDayIndices = (() => {
+    switch (daysPerWeek) {
+      case 2:
+        return new Set([0, 3]); // Mon, Thu
+      case 4:
+        return new Set([0, 1, 3, 4]); // Mon, Tue, Thu, Fri
+      case 5:
+        return new Set([0, 1, 2, 3, 4]); // Mon-Fri
+      case 6:
+        return new Set([0, 1, 2, 3, 4, 5]); // Mon-Sat
+      default:
+        return new Set([0, 2, 4]); // Mon, Wed, Fri
+    }
+  })();
+
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInputText(e.target.value);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 140)}px`;
+    }
+  };
 
   return (
-    <div className="flex h-full flex-col bg-[#fbf8f2] text-[#19211c]">
+    <div className="flex h-full min-h-0 flex-col bg-[#fbf8f2] text-[#19211c]">
       {/* Scrollable Conversation Stream */}
-      <div className="flex-1 overflow-y-auto px-4 py-8 sm:px-8">
-        <div className="mx-auto max-w-4xl space-y-8">
-          {/* Editorial Hero Banner (Matches Screenshot 1 Hero exact style) */}
-          {!hasUserMessages && (
+      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-8 sm:px-8 lg:px-12">
+        <div className="mx-auto max-w-[1360px] space-y-8">
+          {/* Editorial Hero Banner (Main Intro Page) */}
+          {shouldShowIntro && (
             <div className="pt-2 pb-6">
               {/* Module kicker */}
               <div className="text-[11px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
@@ -135,18 +165,27 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     >
                       <span>View active plan</span>
                     </button>
+
+                    {hasConversation && onResumeConversation && (
+                      <button
+                        onClick={onResumeConversation}
+                        className="flex items-center space-x-1.5 rounded-full border border-[#1f4d36]/40 bg-[#eef4f0] px-4 py-2 text-xs font-medium text-[#1f4d36] hover:bg-[#d2e3d7]/60 transition-colors"
+                      >
+                        <span>Resume conversation</span>
+                      </button>
+                    )}
                   </div>
 
-                  <div className="pt-3 flex items-center space-x-3 text-xs text-[#838e85]">
+                  <div className="pt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#838e85]">
                     <span>Weekdays & weekends</span>
                     <span>·</span>
                     <span>100% session privacy</span>
                     <span>·</span>
-                    <span>ACSM & ISSN grounded</span>
+                    <span>{indexedDocs.length} pre-indexed WHO, CDC & PHE guides</span>
                   </div>
                 </div>
 
-                {/* Hero Preview Card (Matches Screenshot 1 "Reservation Preview" card exactly) */}
+                {/* Hero Preview Card */}
                 <div className="lg:col-span-5">
                   <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm space-y-4">
                     <div className="flex items-center justify-between text-xs">
@@ -163,28 +202,27 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       <span className="font-mono text-xs text-[#ad5733] font-semibold">
                         ACTIVE TARGET
                       </span>
-                      <h3 className="font-serif-editorial text-2xl font-bold text-[#19211c] mt-0.5">
+                      <h3 className="font-serif-editorial text-2xl font-bold text-[#19211c] mt-0.5 capitalize">
                         {profile.primaryGoal
                           ? profile.primaryGoal.replace(/_/g, ' ')
                           : 'General Fitness & Longevity'}
                       </h3>
                       <p className="text-xs text-[#576159] mt-1">
-                        {profile.trainingDaysPerWeek || 3} days per week · ~
-                        {profile.sessionDurationMinutes || 45} mins per session
+                        {daysPerWeek} days per week · ~{profile.sessionDurationMinutes || 45} mins per session
                       </p>
                     </div>
 
-                    {/* Schedule strip like the Mon-Sun row in screenshot */}
+                    {/* Schedule strip */}
                     <div className="border-t border-[#f4efe4] pt-3">
                       <div className="flex items-center justify-between text-xs text-[#576159] mb-2">
                         <span>Weekly Frequency</span>
                         <span className="font-mono text-xs font-medium">
-                          {profile.trainingDaysPerWeek || 3} Sessions / Week
+                          {daysPerWeek} Sessions / Week
                         </span>
                       </div>
                       <div className="grid grid-cols-7 gap-1 text-center">
                         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, i) => {
-                          const isActive = i === 0 || i === 2 || i === 4;
+                          const isActive = activeDayIndices.has(i);
                           return (
                             <div
                               key={day}
@@ -217,8 +255,52 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </div>
               </div>
 
-              {/* Starter Query Cards (Clean white cards with terracotta kickers) */}
-              <div className="mt-10 border-t border-[#e8e1d3] pt-6">
+              {/* Pre-Indexed Evidence Corpus Strip */}
+              {indexedDocs.length > 0 && (
+                <div className="mt-8 rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-5 shadow-sm">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#f4efe4] pb-3 mb-3.5">
+                    <div className="flex items-center space-x-2">
+                      <BookOpen className="h-4 w-4 text-[#1f4d36]" />
+                      <div>
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block">
+                          PRE-INDEXED KNOWLEDGE BASE · RAG ACTIVE
+                        </span>
+                        <h3 className="font-serif-editorial text-base font-bold text-[#19211c]">
+                          {indexedDocs.length} Evidence Guides Ready for Overview & Chat Grounding
+                        </h3>
+                      </div>
+                    </div>
+                    {onOpenLibrary && (
+                      <button
+                        type="button"
+                        onClick={onOpenLibrary}
+                        className="inline-flex items-center space-x-1 text-xs font-medium text-[#1f4d36] hover:underline shrink-0"
+                      >
+                        <span>Explore in Library</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    {indexedDocs.slice(0, 5).map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="rounded-xl border border-[#f4efe4] bg-[#fbf8f2] px-3 py-2.5 text-xs"
+                      >
+                        <p className="font-semibold text-[#19211c] truncate" title={doc.title}>
+                          {doc.title}
+                        </p>
+                        <p className="text-[11px] font-mono text-[#838e85] mt-0.5">
+                          {doc.pageCount} pages · {doc.passageCount} chunks
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Starter Query Cards */}
+              <div className="mt-8 border-t border-[#e8e1d3] pt-6">
                 <span className="text-[11px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block mb-3">
                   SUGGESTED CONVERSATION TOPICS
                 </span>
@@ -234,7 +316,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         <ArrowRight className="h-3 w-3 text-[#1f4d36] opacity-0 group-hover:opacity-100 transition-opacity" />
                       </div>
                       <p className="text-xs sm:text-[13px] font-medium text-[#19211c] leading-snug">
-                        {starter}
+                        <HighlightedEquipmentText
+                          text={starter}
+                          onEquipmentClick={onOpenEquipment}
+                          variant="subtle"
+                        />
                       </p>
                     </button>
                   ))}
@@ -244,7 +330,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           )}
 
           {/* Chat Messages */}
-          {messages.map((message) => {
+          {!shouldShowIntro && messages.map((message) => {
             const isUser = message.role === 'user';
             const isError = message.isError;
             const isSafetyAlert = message.isSafetyAlert;
@@ -256,22 +342,28 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               >
                 {isUser ? (
                   /* User message bubble */
-                  <div className="flex max-w-[85%] sm:max-w-[75%] space-x-2.5 flex-row-reverse space-x-reverse items-end">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1f4d36] text-white shadow-xs">
+                  <div className="flex max-w-[88%] sm:max-w-[75%] space-x-2.5 flex-row-reverse space-x-reverse items-end">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1f4d36] text-white shadow-sm">
                       <User className="h-4 w-4" />
                     </div>
-                    <div className="rounded-2xl rounded-tr-xs bg-[#1f4d36] text-white px-5 py-3.5 shadow-sm text-sm font-sans-ui font-medium leading-relaxed">
-                      <p className="whitespace-pre-wrap">{message.content}</p>
+                    <div className="rounded-2xl rounded-tr-sm bg-[#1f4d36] text-white px-5 py-3.5 shadow-sm text-sm font-sans-ui font-medium leading-relaxed break-words">
+                      <p className="whitespace-pre-wrap">
+                        <HighlightedEquipmentText
+                          text={message.content}
+                          onEquipmentClick={onOpenEquipment}
+                          variant="on-dark"
+                        />
+                      </p>
                     </div>
                   </div>
                 ) : (
                   /* Assistant message card */
-                  <div className="w-full flex space-x-3.5 items-start">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4f0] text-[#1f4d36] border border-[#d2e3d7] font-serif-editorial font-bold text-sm shadow-2xs mt-1">
+                  <div className="w-full flex space-x-3 sm:space-x-3.5 items-start">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4f0] text-[#1f4d36] border border-[#d2e3d7] font-serif-editorial font-bold text-sm shadow-sm mt-1">
                       {isSafetyAlert ? <ShieldAlert className="h-4 w-4 text-[#ad5733]" /> : 'FM'}
                     </div>
 
-                    <div className="flex-1 min-w-0 rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 sm:p-7 shadow-sm text-[#19211c]">
+                    <div className="flex-1 min-w-0 rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-5 sm:p-7 shadow-sm text-[#19211c]">
                       {/* Card Header */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f4efe4] pb-3 mb-4">
                         <div>
@@ -283,7 +375,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           </h4>
                         </div>
 
-                        <div className="flex items-center space-x-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {message.isPersonalized && (
                             <span className="rounded-full bg-[#eef4f0] px-2.5 py-0.5 text-[10px] font-mono font-bold text-[#1f4d36] border border-[#d2e3d7]">
                               ✓ PERSONALIZED
@@ -302,7 +394,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                       {/* Card Content */}
                       <div className="text-[#19211c] font-sans-ui text-sm sm:text-[14px] leading-relaxed">
-                        <MarkdownRenderer content={message.content} />
+                        <MarkdownRenderer
+                          content={message.content}
+                          onEquipmentClick={onOpenEquipment}
+                        />
                       </div>
 
                       {/* Retry on Error */}
@@ -333,9 +428,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           >
                             <BookOpen className="h-3.5 w-3.5 text-[#1f4d36]" />
                             <span className="font-mono text-[10px] uppercase text-[#ad5733] font-bold">
-                              {message.retrievalMethod === 'dense'
-                                ? 'RAG EVIDENCE (DENSE EMBEDDINGS):'
-                                : 'RAG EVIDENCE (TF-IDF):'}
+                              DOCUMENT CITATIONS:
                             </span>
                             <span className="text-[#19211c]">
                               {message.citations.length} cited{' '}
@@ -355,7 +448,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                   key={`${message.id}-cit-${cit.citationIndex}-${cit.passageId}`}
                                   className="border-l-2 border-[#1f4d36] pl-3 py-0.5 space-y-1"
                                 >
-                                  <div className="flex items-center justify-between text-[11px]">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                                     <span className="font-semibold text-[#1f4d36]">
                                       [{cit.citationIndex}] {cit.docTitle} · Page {cit.pageNumber}
                                     </span>
@@ -364,7 +457,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                     </span>
                                   </div>
                                   <p className="text-[11px] text-[#576159] leading-relaxed">
-                                    {cit.snippet}
+                                    <HighlightedEquipmentText
+                                      text={cit.snippet}
+                                      onEquipmentClick={onOpenEquipment}
+                                    />
                                   </p>
                                 </div>
                               ))}
@@ -401,8 +497,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           </button>
 
                           {expandedNlpIds[message.id] && (
-                            <div className="mt-2.5 rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-xs space-y-2">
-                              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div className="mt-2.5 rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-xs space-y-2.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                                 <div>
                                   <span className="text-[#838e85] block font-mono text-[10px] uppercase">Classified Intent:</span>
                                   <span className="font-semibold text-[#19211c]">
@@ -418,20 +514,45 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                               </div>
 
                               {message.nlpAnalysis.structuredSlots && (
-                                <div className="border-t border-[#e8e1d3] pt-2 text-[11px]">
-                                  <span className="text-[#838e85] block font-mono text-[10px] uppercase">Structured Slots Extracted:</span>
-                                  <span className="font-mono text-[10px] text-[#576159] block mt-0.5">
-                                    {JSON.stringify(
-                                      {
-                                        equipment: message.nlpAnalysis.structuredSlots.equipment,
-                                        frequency: message.nlpAnalysis.structuredSlots.frequency_per_week,
-                                        weight: message.nlpAnalysis.structuredSlots.weight_quantity,
-                                        injuries: message.nlpAnalysis.structuredSlots.injuries_or_restrictions,
-                                      },
-                                      null,
-                                      1
-                                    )}
+                                <div className="border-t border-[#e8e1d3] pt-2.5 text-[11px] space-y-1.5">
+                                  <span className="text-[#838e85] block font-mono text-[10px] uppercase">
+                                    Structured Slots Extracted:
                                   </span>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-[10px] text-[#576159]">
+                                    <div className="rounded-lg bg-white border border-[#e8e1d3] px-2.5 py-1.5">
+                                      <span className="text-[#838e85]">Equipment: </span>
+                                      <span className="text-[#19211c] font-semibold">
+                                        {message.nlpAnalysis.structuredSlots.equipment?.length ? (
+                                          <HighlightedEquipmentText
+                                            text={message.nlpAnalysis.structuredSlots.equipment.join(', ')}
+                                            onEquipmentClick={onOpenEquipment}
+                                          />
+                                        ) : (
+                                          'None'
+                                        )}
+                                      </span>
+                                    </div>
+                                    <div className="rounded-lg bg-white border border-[#e8e1d3] px-2.5 py-1.5">
+                                      <span className="text-[#838e85]">Frequency: </span>
+                                      <span className="text-[#19211c] font-semibold">
+                                        {message.nlpAnalysis.structuredSlots.frequency_per_week || 'Unspecified'}
+                                      </span>
+                                    </div>
+                                    <div className="rounded-lg bg-white border border-[#e8e1d3] px-2.5 py-1.5">
+                                      <span className="text-[#838e85]">Weight: </span>
+                                      <span className="text-[#19211c] font-semibold">
+                                        {message.nlpAnalysis.structuredSlots.weight_quantity || 'None'}
+                                      </span>
+                                    </div>
+                                    <div className="rounded-lg bg-white border border-[#e8e1d3] px-2.5 py-1.5">
+                                      <span className="text-[#838e85]">Injuries: </span>
+                                      <span className="text-[#19211c] font-semibold">
+                                        {message.nlpAnalysis.structuredSlots.injuries_or_restrictions?.length
+                                          ? message.nlpAnalysis.structuredSlots.injuries_or_restrictions.join(', ')
+                                          : 'None'}
+                                      </span>
+                                    </div>
+                                  </div>
                                 </div>
                               )}
                             </div>
@@ -440,14 +561,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       )}
 
                       {/* Card Action Footer */}
-                      <div className="mt-4 flex items-center justify-between border-t border-[#f4efe4] pt-3 text-[11px] text-[#838e85]">
-                        <span className="font-mono text-[10px]">
-                          {message.citations && message.citations.length > 0
-                            ? `GROUNDED VIA ${
-                                message.retrievalMethod === 'dense' ? 'DENSE EMBEDDINGS' : 'TF-IDF'
-                              }`
-                            : 'EVIDENCE VERIFIED'}
-                        </span>
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#f4efe4] pt-3 text-[11px] text-[#838e85]">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="font-mono text-[10px]">EVIDENCE VERIFIED</span>
+                          {message.planSnapshot && onOpenPlan && (
+                            <button
+                              type="button"
+                              onClick={onOpenPlan}
+                              className="inline-flex items-center space-x-1 font-semibold text-[#1f4d36] hover:underline"
+                            >
+                              <span>Synced to Workout Plan</span>
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
                         <button
                           onClick={() => handleCopy(message.id, message.content)}
                           className="flex items-center space-x-1 text-[#838e85] hover:text-[#19211c] transition-colors"
@@ -481,17 +608,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
               <div className="flex items-center space-x-2 rounded-xl border border-[#e8e1d3] bg-white px-4 py-2.5 shadow-sm">
                 <div className="h-2 w-2 rounded-full bg-[#1f4d36] animate-pulse" />
-                <span>
-                  {uploadedDocCount > 0 &&
-                  retrievalMethod === 'dense' &&
-                  denseState.modelStatus === 'loading'
-                    ? denseState.downloadStatusText
-                    : uploadedDocCount > 0 &&
-                      retrievalMethod === 'dense' &&
-                      denseState.isIndexing
-                    ? `Generating semantic chunk embeddings (${denseState.indexedCount}/${denseState.totalPassagesToIndex})...`
-                    : 'Consulting exercise science literature...'}
-                </span>
+                <span>Consulting exercise science literature...</span>
               </div>
             </div>
           )}
@@ -501,88 +618,23 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       </div>
 
       {/* Input Composer Box */}
-      <div className="border-t border-[#e8e1d3] bg-[#fbf8f2] px-4 py-4 sm:px-8">
-        <div className="mx-auto max-w-4xl">
+      <div className="border-t border-[#e8e1d3] bg-[#fbf8f2] px-4 py-4 sm:px-8 lg:px-12 shrink-0">
+        <div className="mx-auto max-w-[1360px]">
           <div className="relative rounded-2xl border border-[#d9d0bf] bg-[#ffffff] p-2 shadow-sm focus-within:border-[#1f4d36] focus-within:ring-1 focus-within:ring-[#1f4d36] transition-all">
             <textarea
               ref={textareaRef}
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
+              onChange={handleTextareaChange}
               onKeyDown={handleKeyDown}
               placeholder="Ask a workout, recovery, or nutrition question (e.g., 'Build me a 3-day dumbbell routine')..."
               rows={2}
-              className="w-full resize-none bg-transparent px-3 py-2 text-sm text-[#19211c] placeholder-[#838e85] focus:outline-none"
+              className="w-full max-h-36 resize-none bg-transparent px-3 py-2 text-sm text-[#19211c] placeholder-[#838e85] focus:outline-none"
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f4efe4] pt-2 px-2 text-xs">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="hidden sm:inline text-[11px] text-[#838e85]">
-                  Press <kbd className="font-mono text-[10px] bg-[#f4efe4] px-1 py-0.5 rounded">Enter</kbd> to send
-                </span>
-
-                {/* RAG Retrieval Method Selector */}
-                <div className="flex items-center space-x-1.5">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#ad5733] font-semibold">
-                    RAG:
-                  </span>
-                  <div className="inline-flex items-center rounded-full border border-[#e8e1d3] bg-[#fbf8f2] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onChangeRetrievalMethod('tfidf')}
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                        retrievalMethod === 'tfidf'
-                          ? 'bg-[#1f4d36] text-white'
-                          : 'text-[#576159] hover:text-[#19211c]'
-                      }`}
-                    >
-                      TF-IDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onChangeRetrievalMethod('dense')}
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                        retrievalMethod === 'dense'
-                          ? 'bg-[#1f4d36] text-white'
-                          : 'text-[#576159] hover:text-[#19211c]'
-                      }`}
-                    >
-                      Dense (MiniLM)
-                    </button>
-                  </div>
-
-                  {retrievalMethod === 'dense' &&
-                    (denseState.modelStatus === 'loading' || denseState.isIndexing) && (
-                      <span className="inline-flex items-center space-x-1 text-[11px] text-[#1f4d36]">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        <span>
-                          {denseState.modelStatus === 'loading'
-                            ? `${denseState.downloadProgress}%`
-                            : `${denseState.indexedCount}/${denseState.totalPassagesToIndex}`}
-                        </span>
-                      </span>
-                    )}
-
-                  {retrievalMethod === 'dense' && denseState.modelStatus === 'error' && (
-                    <button
-                      type="button"
-                      onClick={onOpenLibrary}
-                      className="text-[11px] text-[#991b1b] hover:underline"
-                    >
-                      Model error · check Library
-                    </button>
-                  )}
-
-                  {uploadedDocCount === 0 && (
-                    <button
-                      type="button"
-                      onClick={onOpenLibrary}
-                      className="text-[11px] text-[#838e85] hover:text-[#1f4d36] hover:underline"
-                    >
-                      ({uploadedDocCount} docs uploaded)
-                    </button>
-                  )}
-                </div>
-              </div>
+            <div className="flex items-center justify-between border-t border-[#f4efe4] pt-2 px-2 text-xs">
+              <span className="text-[11px] text-[#838e85]">
+                Press <kbd className="font-mono text-[10px] bg-[#f4efe4] px-1 py-0.5 rounded">Enter</kbd> to send
+              </span>
 
               <button
                 onClick={handleSend}

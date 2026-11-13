@@ -420,8 +420,8 @@ export const Phase4TestSuite: React.FC = () => {
   const passedCount = Object.values(results).filter((r) => r.passed).length;
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#fbf8f2] px-4 py-6 sm:px-6 lg:px-8 text-[#19211c] font-sans-ui">
-      <div className="mx-auto max-w-5xl space-y-6">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[#fbf8f2] px-4 py-6 sm:px-8 lg:px-12 text-[#19211c] font-sans-ui">
+      <div className="mx-auto max-w-[1360px] space-y-6">
         {/* Test Suite Header */}
         <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#e8e1d3] pb-5">
@@ -464,7 +464,7 @@ export const Phase4TestSuite: React.FC = () => {
             </div>
 
             {/* Filter buttons */}
-            <div className="flex items-center space-x-1.5 bg-[#fbf8f2] p-1 rounded-full border border-[#e8e1d3]">
+            <div className="flex flex-wrap items-center gap-1 bg-[#fbf8f2] p-1.5 rounded-2xl border border-[#e8e1d3]">
               {['all', 'Progression', 'Safety', 'Nutrition', 'Retrieval', 'Adaptive'].map((cat) => (
                 <button
                   key={cat}
@@ -500,7 +500,7 @@ export const Phase4TestSuite: React.FC = () => {
                       {test.number}
                     </span>
                     <div>
-                      <div className="flex items-center space-x-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-serif-editorial text-base font-bold text-[#19211c]">
                           {test.title}
                         </h3>
@@ -514,7 +514,7 @@ export const Phase4TestSuite: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-2.5 pl-10 sm:pl-0">
+                  <div className="flex flex-wrap items-center gap-2 pl-10 sm:pl-0 shrink-0">
                     {result ? (
                       <span className="flex items-center space-x-1.5 text-xs font-semibold text-[#1f4d36] bg-[#eef4f0] px-2.5 py-1 rounded-full border border-[#d2e3d7]">
                         <CheckCircle2 className="h-3.5 w-3.5" />
@@ -617,7 +617,7 @@ export const Phase4TestSuite: React.FC = () => {
                             <span className="text-[10px] font-mono uppercase font-bold text-[#576159] block mb-0.5">
                               TF-IDF Retrieval:
                             </span>
-                            <span className="text-[#576159] truncate block">
+                            <span className="text-[#576159] block leading-snug">
                               {result.retrievalStatus}
                             </span>
                           </div>

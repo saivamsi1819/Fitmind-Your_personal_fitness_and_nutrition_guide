@@ -149,6 +149,12 @@ function mapCompromiseTag(tags: string[]): {
  * Extracts tokens, mapped Penn-Treebank tags, descriptions,
  * and identifies core Actions (verbs), Objects (nouns), and Modifiers.
  */
+const IMPERATIVE_FITNESS_VERBS = new Set([
+  'sprint', 'run', 'jog', 'walk', 'lift', 'squat', 'deadlift', 'press', 'row',
+  'pull', 'push', 'stretch', 'warm', 'cool', 'build', 'design', 'program',
+  'plan', 'track', 'cut', 'bulk', 'rest', 'recover', 'breathe', 'brace',
+]);
+
 export function tagPartsOfSpeech(inputText: string): PosResult {
   const clean = inputText.trim();
   if (!clean) {
@@ -170,8 +176,22 @@ export function tagPartsOfSpeech(inputText: string): PosResult {
 
   for (const sentence of jsonSentences) {
     if (!sentence.terms) continue;
-    for (const term of sentence.terms) {
-      const { primaryTag, category, description, role } = mapCompromiseTag(term.tags);
+    for (let idx = 0; idx < sentence.terms.length; idx++) {
+      const term = sentence.terms[idx];
+      const normalizedWord = term.text.toLowerCase().replace(/[^a-z]/g, '');
+      const nextTerm = sentence.terms[idx + 1];
+      const nextTags = new Set(nextTerm?.tags || []);
+
+      // Disambiguate imperative fitness verbs at sentence start when followed by modifier/object/preposition
+      const effectiveTags =
+        idx === 0 &&
+        IMPERATIVE_FITNESS_VERBS.has(normalizedWord) &&
+        !term.tags.includes('Verb') &&
+        (nextTags.has('Adverb') || nextTags.has('Preposition') || nextTags.has('Determiner') || nextTags.has('Noun') || !nextTerm)
+          ? ['Verb', 'Imperative', ...term.tags.filter((t) => t !== 'Noun')]
+          : term.tags;
+
+      const { primaryTag, category, description, role } = mapCompromiseTag(effectiveTags);
 
       tags.push({
         token: term.text,

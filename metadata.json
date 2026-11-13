@@ -1,0 +1,6 @@
+{
+  "name": "FitMind - NLP Fitness & Wellness Assistant",
+  "description": "An NLP-powered fitness and wellness chatbot offering personalized workout planning, progressive onboarding, and safe wellness coaching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

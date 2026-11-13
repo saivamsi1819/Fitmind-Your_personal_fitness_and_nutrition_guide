@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-serif: 'Newsreader', Georgia, Cambria, 'Times New Roman', serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    
+    --bg-canvas: #fbf8f2;
+    --bg-surface: #ffffff;
+    --bg-surface-muted: #f4efe4;
+    --bg-surface-tint: #eef4f0;
+    --border-subtle: #e8e1d3;
+    --border-strong: #d9d0bf;
+    --text-primary: #19211c;
+    --text-secondary: #576159;
+    --text-muted: #838e85;
+    --kicker-terracotta: #ad5733;
+    --brand-forest: #1f4d36;
+    --brand-forest-hover: #173b29;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-serif-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-sans-ui {
+  font-family: var(--font-sans);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* Custom quiet scrollbar matching warm cream palette */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f4efe4;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d4ccb9;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b5ac97;
+}

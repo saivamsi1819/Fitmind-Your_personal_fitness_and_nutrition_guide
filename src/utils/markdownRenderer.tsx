@@ -1,0 +1,268 @@
+import React from 'react';
+
+interface MarkdownRendererProps {
+  content: string;
+}
+
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) => {
+  const lines = content.split('\n');
+  const elements: React.ReactNode[] = [];
+
+  let currentList: { type: 'ul' | 'ol'; items: string[] } | null = null;
+  let codeBlock: { lang: string; lines: string[] } | null = null;
+
+  const flushList = (keyPrefix: string) => {
+    if (!currentList) return null;
+    const listComponent =
+      currentList.type === 'ul' ? (
+        <ul key={`${keyPrefix}-ul`} className="my-3 space-y-2 pl-5 list-disc text-[#19211c] marker:text-[#1f4d36]">
+          {currentList.items.map((item, idx) => (
+            <li key={idx} className="leading-relaxed text-[13.5px]">
+              {renderInline(item)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ol key={`${keyPrefix}-ol`} className="my-3 space-y-2 pl-5 list-decimal text-[#19211c] marker:text-[#ad5733] marker:font-mono marker:font-semibold">
+          {currentList.items.map((item, idx) => (
+            <li key={idx} className="leading-relaxed text-[13.5px]">
+              {renderInline(item)}
+            </li>
+          ))}
+        </ol>
+      );
+    currentList = null;
+    return listComponent;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    // Code block detection
+    if (trimmed.startsWith('```')) {
+      if (codeBlock) {
+        // Close code block
+        elements.push(
+          <pre
+            key={`code-${i}`}
+            className="my-3.5 overflow-x-auto rounded-xl bg-[#fbf8f2] p-4 font-mono text-xs text-[#19211c] border border-[#e8e1d3]"
+          >
+            <code>{codeBlock.lines.join('\n')}</code>
+          </pre>
+        );
+        codeBlock = null;
+      } else {
+        const flushed = flushList(`pre-code-${i}`);
+        if (flushed) elements.push(flushed);
+        codeBlock = { lang: trimmed.slice(3).trim(), lines: [] };
+      }
+      continue;
+    }
+
+    if (codeBlock) {
+      codeBlock.lines.push(rawLine);
+      continue;
+    }
+
+    // Empty lines flush list
+    if (!trimmed) {
+      const flushed = flushList(`empty-${i}`);
+      if (flushed) elements.push(flushed);
+      continue;
+    }
+
+    // Horizontal Rule: --- or ***
+    if (/^(\-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      const flushed = flushList(`hr-${i}`);
+      if (flushed) elements.push(flushed);
+      elements.push(<hr key={`hr-${i}`} className="my-4 border-t border-[#e8e1d3]" />);
+      continue;
+    }
+
+    // Safety / Callout Blockquote: > or ⚠️ or [Red-Flag Reminder]
+    if (
+      trimmed.startsWith('> ') ||
+      trimmed.startsWith('⚠️') ||
+      trimmed.toLowerCase().startsWith('red-flag reminder:')
+    ) {
+      const flushed = flushList(`callout-${i}`);
+      if (flushed) elements.push(flushed);
+
+      const alertText = trimmed.startsWith('> ') ? trimmed.slice(2) : trimmed;
+      elements.push(
+        <div
+          key={`alert-${i}`}
+          className="my-3.5 rounded-xl border-l-4 border-[#ad5733] bg-[#fff8f5] px-4 py-3 text-xs sm:text-[13px] text-[#7c2d12] leading-relaxed shadow-xs"
+        >
+          {renderInline(alertText)}
+        </div>
+      );
+      continue;
+    }
+
+    // All-Caps Kickers / Section Headers like "PROGRESSION STRATEGY & CALIBRATION"
+    if (
+      /^[A-Z0-9\s&—·:/\-–]{5,}$/.test(trimmed) &&
+      !trimmed.includes('.') &&
+      trimmed.length < 60
+    ) {
+      const flushed = flushList(`kicker-${i}`);
+      if (flushed) elements.push(flushed);
+      elements.push(
+        <div
+          key={`kicker-${i}`}
+          className="mt-5 mb-2 font-mono text-[11px] font-bold uppercase tracking-wider text-[#ad5733] flex items-center space-x-2"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-[#ad5733]" />
+          <span>{trimmed}</span>
+        </div>
+      );
+      continue;
+    }
+
+    // Headings
+    if (trimmed.startsWith('### ')) {
+      const flushed = flushList(`h3-${i}`);
+      if (flushed) elements.push(flushed);
+      elements.push(
+        <h4
+          key={`h3-${i}`}
+          className="mt-4 mb-1.5 font-mono text-xs font-bold uppercase tracking-wider text-[#ad5733]"
+        >
+          {renderInline(trimmed.slice(4).trim())}
+        </h4>
+      );
+      continue;
+    }
+
+    if (trimmed.startsWith('## ')) {
+      const flushed = flushList(`h2-${i}`);
+      if (flushed) elements.push(flushed);
+      elements.push(
+        <h3
+          key={`h2-${i}`}
+          className="mt-5 mb-2 font-serif-editorial text-lg font-bold text-[#19211c]"
+        >
+          {renderInline(trimmed.slice(3).trim())}
+        </h3>
+      );
+      continue;
+    }
+
+    if (trimmed.startsWith('# ')) {
+      const flushed = flushList(`h1-${i}`);
+      if (flushed) elements.push(flushed);
+      elements.push(
+        <h2
+          key={`h1-${i}`}
+          className="mt-5 mb-2.5 font-serif-editorial text-xl font-bold text-[#19211c]"
+        >
+          {renderInline(trimmed.slice(2).trim())}
+        </h2>
+      );
+      continue;
+    }
+
+    // Unordered List Items: - , * , •
+    const ulMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+    if (ulMatch) {
+      const cleanItem = ulMatch[1].trim();
+      if (!currentList || currentList.type !== 'ul') {
+        const flushed = flushList(`before-ul-${i}`);
+        if (flushed) elements.push(flushed);
+        currentList = { type: 'ul', items: [cleanItem] };
+      } else {
+        currentList.items.push(cleanItem);
+      }
+      continue;
+    }
+
+    // Ordered List Items: 1. 2. etc. (strip extra spaces between number and text)
+    const olMatch = trimmed.match(/^\d+[\.\)]\s*(.*)$/);
+    if (olMatch) {
+      const cleanItem = olMatch[1].trim();
+      if (!currentList || currentList.type !== 'ol') {
+        const flushed = flushList(`before-ol-${i}`);
+        if (flushed) elements.push(flushed);
+        currentList = { type: 'ol', items: [cleanItem] };
+      } else {
+        currentList.items.push(cleanItem);
+      }
+      continue;
+    }
+
+    // Standard paragraph line
+    const flushed = flushList(`p-${i}`);
+    if (flushed) elements.push(flushed);
+
+    elements.push(
+      <p key={`p-${i}`} className="my-2 leading-relaxed text-[#19211c] text-[13.5px]">
+        {renderInline(trimmed)}
+      </p>
+    );
+  }
+
+  const finalFlushed = flushList('final');
+  if (finalFlushed) elements.push(finalFlushed);
+
+  return <div className="space-y-1 text-[#19211c] font-sans-ui">{elements}</div>;
+};
+
+// Helper to render bold, italic, citations, and inline code with dark high-contrast colors
+function renderInline(text: string): React.ReactNode {
+  // Matches inline code (`...`), bold (**...**), italic (*...*), bracket citations ([1], [2], etc.)
+  const regex = /(\*\*.*?\*\*|\*.*?\*|`.*?`|\[\d+\])/g;
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.substring(lastIndex, match.index));
+    }
+
+    const chunk = match[0];
+    if (chunk.startsWith('`') && chunk.endsWith('`')) {
+      parts.push(
+        <code
+          key={match.index}
+          className="rounded-md bg-[#fbf8f2] px-1.5 py-0.5 font-mono text-xs text-[#1f4d36] font-semibold border border-[#e8e1d3]"
+        >
+          {chunk.slice(1, -1)}
+        </code>
+      );
+    } else if (chunk.startsWith('**') && chunk.endsWith('**')) {
+      parts.push(
+        <strong key={match.index} className="font-semibold text-[#19211c]">
+          {chunk.slice(2, -2)}
+        </strong>
+      );
+    } else if (chunk.startsWith('*') && chunk.endsWith('*')) {
+      parts.push(
+        <em key={match.index} className="italic text-[#576159]">
+          {chunk.slice(1, -1)}
+        </em>
+      );
+    } else if (/^\[\d+\]$/.test(chunk)) {
+      // Bracket Citation badge like [1]
+      parts.push(
+        <span
+          key={match.index}
+          className="inline-flex items-center px-1.5 py-0.2 rounded-md font-mono text-[11px] font-bold text-[#1f4d36] bg-[#eef4f0] border border-[#d2e3d7] mx-0.5 shadow-2xs"
+          title={`Evidence citation ${chunk}`}
+        >
+          {chunk}
+        </span>
+      );
+    }
+
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.substring(lastIndex));
+  }
+
+  return parts.length > 0 ? parts : text;
+}

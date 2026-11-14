@@ -24,8 +24,8 @@ export interface ExtractedDocumentData {
   rawText: string;
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
-const MAX_PAGES = 30; // 30 pages limit to avoid memory exhaustion
+const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
+const MAX_PAGES = 2000; // Up to 2,000 pages for multi-hundred-page textbooks
 const ALLOWED_EXTENSIONS = ['.pdf', '.txt', '.md'];
 
 /**
@@ -51,7 +51,7 @@ export function validateFile(file: File): { isValid: boolean; error?: string; fi
   if (file.size > MAX_FILE_SIZE) {
     return {
       isValid: false,
-      error: `File size (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds the maximum limit of 10 MB.`,
+      error: `File size (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds the maximum limit of 100 MB.`,
     };
   }
 
@@ -139,7 +139,7 @@ async function extractTextFromPdf(file: File): Promise<ExtractedDocumentData> {
 
   if (numPages > MAX_PAGES) {
     throw new Error(
-      `PDF has ${numPages} pages, exceeding the 30-page limit for local in-browser processing. Please upload an excerpt or shorter guide.`
+      `PDF has ${numPages} pages, exceeding the ${MAX_PAGES}-page ceiling.`
     );
   }
 

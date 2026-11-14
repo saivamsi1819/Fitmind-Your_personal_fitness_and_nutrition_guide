@@ -15,8 +15,8 @@ import {
   RetrievalMethod,
   RetrievalResult,
 } from './types';
-import { analyzeText } from './nlp/pipeline';
-import { documentLibrary } from './retrieval/indexStore';
+import { analyzeTextAsync } from './nlp/pipeline';
+import { fetchRagDocuments, RagDocumentSummary, searchRagDense } from './retrieval/ragApi';
 import { PlanManager } from './components/PlanManager';
 import { Phase4TestSuite } from './components/Phase4TestSuite';
 import { DemonstrationMode } from './components/DemonstrationMode';
@@ -84,6 +84,21 @@ export default function App() {
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [focusedEquipmentId, setFocusedEquipmentId] = useState<string | null>(null);
   const [visualReturnTab, setVisualReturnTab] = useState<ActiveTab | null>(null);
+  const [indexedDocuments, setIndexedDocuments] = useState<RagDocumentSummary[]>([]);
+
+  const syncRagDocuments = async () => {
+    try {
+      const res = await fetchRagDocuments();
+      setIndexedDocuments(res.documents);
+      return res.documents.length;
+    } catch {
+      return 0;
+    }
+  };
+
+  useEffect(() => {
+    void syncRagDocuments();
+  }, []);
 
   const [currentPlan, setCurrentPlan] = useState<FitnessPlan | null>(() => {
     try {
@@ -149,7 +164,10 @@ export default function App() {
     setLastUserPrompt(text);
     setShowOnboarding(false);
     setShowIntroOverview(false);
-    const nlpAnalysis = analyzeText(text, profile);
+    setIsLoading(true);
+
+    // Run MiniLM semantic intent classification + NLP pipeline and SQLite vector RAG search
+    const nlpAnalysis = await analyzeTextAsync(text, profile);
 
     const userMessage: ChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
@@ -161,7 +179,6 @@ export default function App() {
 
     const updatedMessages = [...messages, userMessage];
     setMessages(updatedMessages);
-    setIsLoading(true);
 
     // Background retry loop: automatically retries up to 3 times if transient errors occur
     const maxAttempts = 3;
@@ -170,47 +187,54 @@ export default function App() {
     let lastErrorDetail = 'Server communication error';
 
     try {
-      // Phase 3 Retrieval: Silently use Dense Embeddings when already indexed locally, else TF-IDF
-      let activeMethod: RetrievalMethod = 'tfidf';
-      let retrievalResult: RetrievalResult = documentLibrary.query(text, 3, 0.12);
-      const denseState = documentLibrary.getDenseState();
+      // Phase 3 Retrieval: Query persistent SQLite + sqlite-vec dense KNN vector index (384-d MiniLM)
+      let activeMethod: RetrievalMethod = 'dense';
+      let retrievalResult: RetrievalResult | undefined;
 
-      if (
-        documentLibrary.getAllDocuments().length > 0 &&
-        denseState.modelStatus === 'ready' &&
-        denseState.indexedPassageCount > 0
-      ) {
-        const denseResult = await documentLibrary.queryDense(text, 3, 0.25);
-        if (!denseResult.errorMessage && denseResult.rankedPassages.length > 0 && !denseResult.isBelowThreshold) {
-          retrievalResult = denseResult;
-          activeMethod = 'dense';
+      try {
+        const ragResponse = await searchRagDense(text, {
+          topK: 4,
+          relevanceThreshold: 0.25,
+        });
+        if (ragResponse.stats.documentCount !== indexedDocuments.length) {
+          void syncRagDocuments();
         }
+        if (ragResponse.stats.documentCount > 0) {
+          retrievalResult = ragResponse.denseResult;
+        }
+      } catch (ragErr) {
+        console.warn('SQLite RAG search skipped:', ragErr);
       }
 
-      const hasRelevantPassages =
-        retrievalResult.rankedPassages.length > 0 && !retrievalResult.isBelowThreshold;
+      const hasRelevantPassages = Boolean(
+        retrievalResult &&
+          retrievalResult.rankedPassages.length > 0 &&
+          !retrievalResult.isBelowThreshold
+      );
 
-      const retrievedPassagesPayload = hasRelevantPassages
-        ? retrievalResult.rankedPassages.map((rp) => ({
-            id: rp.passage.id,
-            docTitle: rp.passage.docTitle,
-            pageNumber: rp.passage.pageNumber,
-            text: rp.passage.text,
-            score: rp.score,
-            matchedTerms: rp.matchedTerms,
-          }))
-        : [];
+      const retrievedPassagesPayload =
+        hasRelevantPassages && retrievalResult
+          ? retrievalResult.rankedPassages.map((rp) => ({
+              id: rp.passage.id,
+              docTitle: rp.passage.docTitle,
+              pageNumber: rp.passage.pageNumber,
+              text: rp.passage.text,
+              score: rp.score,
+              matchedTerms: rp.matchedTerms,
+            }))
+          : [];
 
-      const citations: CitationItem[] = hasRelevantPassages
-        ? retrievalResult.rankedPassages.map((rp, idx) => ({
-            citationIndex: idx + 1,
-            passageId: rp.passage.id,
-            docTitle: rp.passage.docTitle,
-            pageNumber: rp.passage.pageNumber,
-            snippet: rp.passage.text.slice(0, 220) + (rp.passage.text.length > 220 ? '...' : ''),
-            score: rp.score,
-          }))
-        : [];
+      const citations: CitationItem[] =
+        hasRelevantPassages && retrievalResult
+          ? retrievalResult.rankedPassages.map((rp, idx) => ({
+              citationIndex: idx + 1,
+              passageId: rp.passage.id,
+              docTitle: rp.passage.docTitle,
+              pageNumber: rp.passage.pageNumber,
+              snippet: rp.passage.text.slice(0, 220) + (rp.passage.text.length > 220 ? '...' : ''),
+              score: rp.score,
+            }))
+          : [];
       while (attempt < maxAttempts && !success) {
         attempt++;
         try {
@@ -396,12 +420,9 @@ What would you like to focus on first today?`,
       setProfile(INITIAL_PROFILE);
       setCurrentPlan(null);
       setPreviousPlan(null);
-      documentLibrary.resetToDefaults();
       sessionStorage.removeItem('fitmind_profile');
       sessionStorage.removeItem('fitmind_plan');
       sessionStorage.removeItem('fitmind_prev_plan');
-      sessionStorage.removeItem('fitmind_user_uploaded_documents');
-      sessionStorage.removeItem('fitmind_dismissed_builtin_documents');
     }
     sessionStorage.removeItem('fitmind_chat');
     setShowOnboarding(false);
@@ -444,6 +465,7 @@ What would you like to focus on first today?`,
           setShowOnboarding(false);
           if (tab === 'chat') {
             setShowIntroOverview(!hasConversationHistory);
+            void syncRagDocuments();
           }
         }}
         profile={profile}
@@ -454,6 +476,7 @@ What would you like to focus on first today?`,
           setShowIntroOverview(true);
           setIsProfileModalOpen(false);
           setIsResetModalOpen(false);
+          void syncRagDocuments();
         }}
       />
 
@@ -491,6 +514,7 @@ What would you like to focus on first today?`,
                 onOpenLibrary={() => setActiveTab('library')}
                 onOpenPlan={() => setActiveTab('plan')}
                 onOpenEquipment={(id) => handleOpenEquipment(id, 'chat')}
+                indexedDocuments={indexedDocuments}
               />
             </div>
           )

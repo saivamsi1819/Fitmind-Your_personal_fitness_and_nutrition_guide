@@ -75,8 +75,8 @@ export interface ExtractedEntity {
 
 export interface TokenFeatureContribution {
   feature: string;
-  kind: 'unigram' | 'bigram' | 'negated';
-  logLikelihoodDelta: number; // log P(f | predicted) - log P(f | runnerUp)
+  kind: 'unigram' | 'bigram' | 'negated' | 'semantic_prototype';
+  logLikelihoodDelta: number; // Log-odds delta (NB) or cosine similarity / margin score (MiniLM)
 }
 
 export interface IntentPrediction {
@@ -91,6 +91,9 @@ export interface IntentPrediction {
   topTokenContributions?: TokenFeatureContribution[];
   knownVocabCoverage?: number; // 0 to 1 fraction of input unigrams seen in training vocabulary
   oovRejectionTriggered?: boolean;
+  modelName?: string;
+  maxCosineSimilarity?: number;
+  inferenceLatencyMs?: number;
 }
 
 export interface StructuredSlots {

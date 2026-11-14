@@ -10,7 +10,7 @@ import { DenseEmbeddingIndex } from './denseEmbeddings';
 import preindexedRaw from './preindexedData.json';
 
 const STORAGE_KEY = 'fitmind_user_uploaded_documents';
-const DISMISSED_BUILTIN_KEY = 'fitmind_dismissed_builtin_documents';
+const BUILTIN_ENABLED_KEY = 'fitmind_builtin_documents_enabled';
 
 interface PreindexedBundle {
   version: number;
@@ -27,6 +27,7 @@ const BUILT_IN_DOC_IDS = new Set(PREINDEXED_BUNDLE.documents.map((d) => d.id));
 
 class DocumentLibraryManager {
   private documents: DocumentItem[] = [];
+  private builtInsEnabled = false;
   private dismissedBuiltInIds: Set<string> = new Set();
   private index: TfIdfCorpusIndex;
   private denseIndex: DenseEmbeddingIndex;
@@ -39,6 +40,7 @@ class DocumentLibraryManager {
   }
 
   private getBuiltInDocuments(): DocumentItem[] {
+    if (!this.builtInsEnabled) return [];
     return PREINDEXED_BUNDLE.documents.filter((doc) => !this.dismissedBuiltInIds.has(doc.id));
   }
 
@@ -51,15 +53,9 @@ class DocumentLibraryManager {
 
     if (this.isBrowserStorageAvailable()) {
       try {
-        const dismissedRaw = sessionStorage.getItem(DISMISSED_BUILTIN_KEY);
-        if (dismissedRaw) {
-          const parsedDismissed = JSON.parse(dismissedRaw);
-          if (Array.isArray(parsedDismissed)) {
-            this.dismissedBuiltInIds = new Set(parsedDismissed.filter((id) => typeof id === 'string'));
-          }
-        }
+        this.builtInsEnabled = sessionStorage.getItem(BUILTIN_ENABLED_KEY) === 'true';
       } catch {
-        this.dismissedBuiltInIds = new Set();
+        this.builtInsEnabled = false;
       }
 
       try {
@@ -76,22 +72,19 @@ class DocumentLibraryManager {
       }
     }
 
-    // Load pre-indexed built-in documents first, followed by session user uploads
+    // Start clean by default with zero pre-loaded built-in guides unless explicitly enabled by user
     this.documents = [...this.getBuiltInDocuments(), ...userUploadedDocs];
-    this.rebuildIndex(userUploadedDocs.length === 0 && this.dismissedBuiltInIds.size === 0);
+    this.rebuildIndex(this.builtInsEnabled && userUploadedDocs.length === 0 && this.dismissedBuiltInIds.size === 0);
   }
 
   private saveToStorage(): void {
     if (!this.isBrowserStorageAvailable()) return;
 
     try {
-      // Store ONLY user-uploaded documents in sessionStorage; built-in guides live in the static bundle
+      // Store ONLY user-uploaded documents and opt-in flag in sessionStorage
       const userDocs = this.documents.filter((doc) => !doc.isBuiltIn);
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(userDocs));
-      sessionStorage.setItem(
-        DISMISSED_BUILTIN_KEY,
-        JSON.stringify(Array.from(this.dismissedBuiltInIds))
-      );
+      sessionStorage.setItem(BUILTIN_ENABLED_KEY, this.builtInsEnabled ? 'true' : 'false');
     } catch (e) {
       console.warn('Session storage quota exceeded for documents:', e);
     }
@@ -175,9 +168,10 @@ class DocumentLibraryManager {
   }
 
   /**
-   * Restores all 5 pre-indexed built-in guides if any were removed during the session.
+   * Loads the 5 pre-indexed sample guides on user request during the session.
    */
   public restoreBuiltInDocuments(): void {
+    this.builtInsEnabled = true;
     this.dismissedBuiltInIds.clear();
     const userDocs = this.documents.filter((d) => !d.isBuiltIn);
     this.documents = [...PREINDEXED_BUNDLE.documents, ...userDocs];
@@ -187,6 +181,7 @@ class DocumentLibraryManager {
   }
 
   public clearAllDocuments(): void {
+    this.builtInsEnabled = false;
     PREINDEXED_BUNDLE.documents.forEach((doc) => this.dismissedBuiltInIds.add(doc.id));
     this.documents = [];
     this.saveToStorage();
@@ -261,10 +256,11 @@ class DocumentLibraryManager {
   }
 
   public resetToDefaults(): void {
+    this.builtInsEnabled = false;
     this.dismissedBuiltInIds.clear();
-    this.documents = [...PREINDEXED_BUNDLE.documents];
+    this.documents = [];
     this.saveToStorage();
-    this.rebuildIndex(true);
+    this.rebuildIndex(false);
     this.notify();
   }
 }

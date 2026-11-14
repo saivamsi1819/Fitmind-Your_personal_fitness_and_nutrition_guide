@@ -1,7 +1,7 @@
 import { IntentCategory, IntentPrediction } from '../types';
 import { TRAINING_SAMPLES } from '../data/trainingData';
 
-const INTENT_LABELS: Record<IntentCategory, string> = {
+export const INTENT_LABELS: Record<IntentCategory, string> = {
   weight_loss: 'Weight & Fat Loss',
   muscle_gain: 'Muscle Gain & Hypertrophy',
   workout_plan: 'Workout Routine & Split Planning',
@@ -16,7 +16,7 @@ const INTENT_LABELS: Record<IntentCategory, string> = {
   other_or_unknown: 'Out of Domain / General Non-Fitness',
 };
 
-const ROUTING_EXPLANATIONS: Record<IntentCategory, { action: string; explanation: string }> = {
+export const ROUTING_EXPLANATIONS: Record<IntentCategory, { action: string; explanation: string }> = {
   weight_loss: {
     action: 'Route to Caloric Deficit & Sustainable Fat Loss Engine',
     explanation: 'Focuses on progressive caloric deficit, high protein satiety, and non-exercise physical activity (NEAT).',
@@ -384,5 +384,60 @@ class MultinomialNaiveBayesClassifier {
   }
 }
 
-// Singleton classifier instance
+// Singleton fallback classifier instance
 export const intentClassifier = new MultinomialNaiveBayesClassifier();
+
+/**
+ * Classifies a query asynchronously using the local server-side ONNX
+ * Xenova/all-MiniLM-L6-v2 sentence embedding + Softmax Linear Head classifier (/api/nlp/intent).
+ * Zero external API calls. Falls back to in-memory NB only if the local backend is unreachable.
+ */
+export async function classifyIntentAsync(text: string): Promise<IntentPrediction> {
+  if (!text || !text.trim()) {
+    return intentClassifier.predict(text || '');
+  }
+
+  try {
+    const res = await fetch('/api/nlp/intent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { prediction?: IntentPrediction };
+      if (data?.prediction) {
+        return data.prediction;
+      }
+    }
+  } catch {
+    // Fallback below if running in an isolated environment without server
+  }
+
+  return intentClassifier.predict(text);
+}
+
+/**
+ * Batch semantic intent classification using local /api/nlp/intent.
+ */
+export async function classifyIntentBatchAsync(texts: string[]): Promise<IntentPrediction[]> {
+  if (!texts || texts.length === 0) return [];
+
+  try {
+    const res = await fetch('/api/nlp/intent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { predictions?: IntentPrediction[] };
+      if (Array.isArray(data?.predictions) && data.predictions.length === texts.length) {
+        return data.predictions;
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  return texts.map((t) => intentClassifier.predict(t));
+}
+

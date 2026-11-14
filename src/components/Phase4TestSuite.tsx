@@ -14,8 +14,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { FitnessProfile, FitnessPlan } from '../types';
-import { analyzeText } from '../nlp/pipeline';
-import { documentLibrary } from '../retrieval/indexStore';
+import { analyzeTextAsync } from '../nlp/pipeline';
+import { searchRagDense } from '../retrieval/ragApi';
 import { generatePersonalizedPlan, adjustPlanWithFeedback, buildRecommendationTrace } from '../utils/planGenerator';
 
 export interface TestCase {
@@ -290,17 +290,39 @@ export const Phase4TestSuite: React.FC = () => {
   /**
    * Executes one end-to-end validation scenario synchronously using the pure-TypeScript NLP pipeline.
    */
-  const runSingleTest = (test: TestCase): TestResult => {
+  const runSingleTest = async (test: TestCase): Promise<TestResult> => {
     const startTime = performance.now();
 
-    // 1. Unified NLP analysis
-    const nlp = analyzeText(test.userPrompt, test.testProfile);
+    // 1. Unified NLP analysis (MiniLM-L6-v2 intent + Compromise POS/NER)
+    const nlp = await analyzeTextAsync(test.userPrompt, test.testProfile);
 
-    // 2. TF-IDF retrieval
-    const retrieval = documentLibrary.query(test.userPrompt, 3, 0.12);
-    const retrievalStatus = retrieval.rankedPassages.length > 0 && !retrieval.isBelowThreshold
-      ? `Retrieved ${retrieval.rankedPassages.length} relevant passages (Top Score: ${retrieval.rankedPassages[0].score.toFixed(3)})`
-      : 'No relevant passages found in TF-IDF index (transparent fallback)';
+    // 2. SQLite + sqlite-vec retrieval
+    let citations: Array<{
+      citationIndex: number;
+      passageId: string;
+      docTitle: string;
+      pageNumber: number;
+      snippet: string;
+      score: number;
+    }> = [];
+    let retrievalStatus = 'No relevant passages found in SQLite vector index (transparent fallback)';
+
+    try {
+      const rag = await searchRagDense(test.userPrompt, { topK: 3, relevanceThreshold: 0.25 });
+      if (!rag.denseResult.isBelowThreshold && rag.denseResult.rankedPassages.length > 0) {
+        retrievalStatus = `Retrieved ${rag.denseResult.rankedPassages.length} passages via sqlite-vec (Top Score: ${rag.denseResult.topScore.toFixed(3)})`;
+        citations = rag.denseResult.rankedPassages.map((rp, idx) => ({
+          citationIndex: idx + 1,
+          passageId: rp.passage.id,
+          docTitle: rp.passage.docTitle,
+          pageNumber: rp.passage.pageNumber,
+          snippet: rp.passage.text.slice(0, 100),
+          score: rp.score,
+        }));
+      }
+    } catch {
+      // Safe fallback when zero docs are indexed
+    }
 
     // 3. Recommendation Trace
     const trace = buildRecommendationTrace(
@@ -308,14 +330,7 @@ export const Phase4TestSuite: React.FC = () => {
       nlp.intent.intent,
       nlp.intent.confidence,
       test.userPrompt,
-      retrieval.rankedPassages.map((rp, idx) => ({
-        citationIndex: idx + 1,
-        passageId: rp.passage.id,
-        docTitle: rp.passage.docTitle,
-        pageNumber: rp.passage.pageNumber,
-        snippet: rp.passage.text.slice(0, 100),
-        score: rp.score,
-      }))
+      citations
     );
 
     // 4. Plan generation / adjustment
@@ -401,23 +416,24 @@ export const Phase4TestSuite: React.FC = () => {
   /**
    * Runs all 10 validation scenarios synchronously.
    */
-  const handleRunAll = () => {
+  const handleRunAll = async () => {
     setIsRunningAll(true);
-    const newResults: Record<string, TestResult> = {};
-
-    for (const t of PHASE4_TEST_SCENARIOS) {
-      newResults[t.id] = runSingleTest(t);
+    try {
+      const entries = await Promise.all(
+        PHASE4_TEST_SCENARIOS.map(async (t) => [t.id, await runSingleTest(t)] as const)
+      );
+      const newResults: Record<string, TestResult> = Object.fromEntries(entries);
+      setResults(newResults);
+    } finally {
+      setIsRunningAll(false);
     }
-
-    setResults(newResults);
-    setIsRunningAll(false);
   };
 
   /**
    * Executes a single test scenario and expands its diagnostic card.
    */
-  const handleRunSingle = (test: TestCase) => {
-    const res = runSingleTest(test);
+  const handleRunSingle = async (test: TestCase) => {
+    const res = await runSingleTest(test);
     setResults((prev) => ({ ...prev, [test.id]: res }));
     setExpandedId(test.id);
   };

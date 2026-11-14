@@ -14,7 +14,7 @@ import {
 import { ChatMessage, FitnessProfile } from '../types';
 import { MarkdownRenderer } from '../utils/markdownRenderer';
 import { HighlightedEquipmentText } from './EquipmentText';
-import { documentLibrary } from '../retrieval/indexStore';
+import { RagDocumentSummary } from '../retrieval/ragApi';
 
 interface ChatAreaProps {
   messages: ChatMessage[];
@@ -31,6 +31,7 @@ interface ChatAreaProps {
   onOpenLibrary?: () => void;
   onOpenPlan?: () => void;
   onOpenEquipment?: (equipmentId: string) => void;
+  indexedDocuments?: RagDocumentSummary[];
 }
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -45,6 +46,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onOpenLibrary,
   onOpenPlan,
   onOpenEquipment,
+  indexedDocuments = [],
 }) => {
   const [inputText, setInputText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -90,12 +92,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   };
 
   const starters = [
-    'What do WHO and FAO healthy diet guidelines recommend for daily sugars, fats, and carbohydrates?',
-    'How much weekly moderate and vigorous physical activity do adults need according to Everybody Active, Every Day?',
-    'Suggest practical workplace desk physical activity breaks from the CDC resource guide',
-    'Build a 3-day hypertrophy and joint-safe strength routine tailored to my equipment',
+    'Build a 4-day hypertrophy program with 20 kg dumbbells',
+    'How much protein should I consume daily during a cutting phase?',
+    'What does my uploaded bodybuilding textbook say about optimal training volume?',
+    'Build a 3-day strength and joint-safe routine tailored to my equipment',
   ];
-  const indexedDocs = documentLibrary.getAllDocuments();
 
   const hasConversation = messages.length > 1;
   const shouldShowIntro = showIntroOverview;
@@ -181,7 +182,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     <span>·</span>
                     <span>100% session privacy</span>
                     <span>·</span>
-                    <span>{indexedDocs.length} pre-indexed WHO, CDC & PHE guides</span>
+                    <span>
+                      {indexedDocuments.length > 0
+                        ? `${indexedDocuments.length} SQLite-indexed ${indexedDocuments.length === 1 ? 'textbook' : 'textbooks'}`
+                        : 'SQLite RAG ready for 200+ page textbooks'}
+                    </span>
                   </div>
                 </div>
 
@@ -255,18 +260,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </div>
               </div>
 
-              {/* Pre-Indexed Evidence Corpus Strip */}
-              {indexedDocs.length > 0 && (
+              {/* SQLite + sqlite-vec Knowledge Base Strip */}
+              {indexedDocuments.length > 0 && (
                 <div className="mt-8 rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-5 shadow-sm">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#f4efe4] pb-3 mb-3.5">
                     <div className="flex items-center space-x-2">
                       <BookOpen className="h-4 w-4 text-[#1f4d36]" />
                       <div>
                         <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block">
-                          PRE-INDEXED KNOWLEDGE BASE · RAG ACTIVE
+                          SQLITE-VEC KNOWLEDGE BASE · RAG ACTIVE
                         </span>
                         <h3 className="font-serif-editorial text-base font-bold text-[#19211c]">
-                          {indexedDocs.length} Evidence Guides Ready for Overview & Chat Grounding
+                          {indexedDocuments.length} Indexed {indexedDocuments.length === 1 ? 'Textbook' : 'Textbooks'} Grounding Coach Chat
                         </h3>
                       </div>
                     </div>
@@ -282,7 +287,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     )}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                    {indexedDocs.slice(0, 5).map((doc) => (
+                    {indexedDocuments.slice(0, 5).map((doc) => (
                       <div
                         key={doc.id}
                         className="rounded-xl border border-[#f4efe4] bg-[#fbf8f2] px-3 py-2.5 text-xs"
@@ -316,11 +321,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         <ArrowRight className="h-3 w-3 text-[#1f4d36] opacity-0 group-hover:opacity-100 transition-opacity" />
                       </div>
                       <p className="text-xs sm:text-[13px] font-medium text-[#19211c] leading-snug">
-                        <HighlightedEquipmentText
-                          text={starter}
-                          onEquipmentClick={onOpenEquipment}
-                          variant="subtle"
-                        />
+                        {starter}
                       </p>
                     </button>
                   ))}

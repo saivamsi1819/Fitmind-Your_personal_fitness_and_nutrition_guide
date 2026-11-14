@@ -20,9 +20,10 @@ import {
   BarChart3,
 } from 'lucide-react';
 import { FitnessProfile, NlpAnalysisResult } from '../types';
-import { analyzeText } from '../nlp/pipeline';
-import { runEvaluation } from '../nlp/modules/evaluator';
+import { analyzeText, analyzeTextAsync } from '../nlp/pipeline';
+import { runEvaluationAsync, EvaluationSnapshot } from '../nlp/modules/evaluator';
 import { runLinguisticBenchmark, LinguisticSuiteSummary } from '../nlp/modules/linguisticBenchmark';
+import { TRAINING_SAMPLES } from '../nlp/data/trainingData';
 
 interface NlpLabViewProps {
   onBackToChat: () => void;
@@ -33,7 +34,7 @@ interface NlpLabViewProps {
 const EXAMPLE_QUERIES = [
   'Build a 4-day hypertrophy program with 20 kg dumbbells',
   'I have sharp lower back pain and cannot do heavy deadlifts',
-  'How much protein should a vegan eat to lose weight without cardio?',
+  'How do I shed belly weight effectively without losing strength?',
   'Where should my elbows flare during a flat bench press?',
   'What does the scientific literature say about hypertrophy rep ranges?',
   'What is the capital city of France and its population?',
@@ -50,44 +51,61 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
   const [analysisResult, setAnalysisResult] = useState<NlpAnalysisResult | null>(() =>
     analyzeText('Build a 4-day hypertrophy program with 20 kg dumbbells', profile)
   );
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [activePanel, setActivePanel] = useState<
     'preprocessing' | 'pos' | 'ner' | 'intent' | 'slots' | 'evaluation'
   >('intent');
-  const [evalSnapshot, setEvalSnapshot] = useState<ReturnType<typeof runEvaluation> | null>(null);
+  const [evalSnapshot, setEvalSnapshot] = useState<EvaluationSnapshot | null>(null);
   const [lingSnapshot, setLingSnapshot] = useState<LinguisticSuiteSummary | null>(null);
+  const [isEvaluating, setIsEvaluating] = useState(false);
   const [showMisclassifiedOnly, setShowMisclassifiedOnly] = useState(false);
 
   /**
-   * Executes the synchronous pure-TypeScript NLP pipeline for any input query.
+   * Executes the full NLP pipeline using local ONNX Xenova/all-MiniLM-L6-v2 intent classification
+   * + Compromise.js POS & NER (zero external API calls).
    */
-  const executeAnalysis = (query: string) => {
+  const executeAnalysis = async (query: string) => {
     if (!query.trim()) return;
-    const res = analyzeText(query, profile);
-    setAnalysisResult(res);
+    setIsAnalyzing(true);
+    try {
+      const res = await analyzeTextAsync(query, profile);
+      setAnalysisResult(res);
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   /**
    * Loads held-out intent classifier evaluation and linguistic extraction benchmarks.
    */
-  const loadBenchmarks = () => {
-    setEvalSnapshot(runEvaluation());
-    setLingSnapshot(runLinguisticBenchmark());
+  const loadBenchmarks = async () => {
+    setIsEvaluating(true);
+    try {
+      const [ev, ling] = await Promise.all([
+        runEvaluationAsync(),
+        Promise.resolve(runLinguisticBenchmark()),
+      ]);
+      setEvalSnapshot(ev);
+      setLingSnapshot(ling);
+    } finally {
+      setIsEvaluating(false);
+    }
   };
 
-  // Ensure initial analysis reflects latest profile on mount
+  // Ensure initial analysis runs MiniLM classifier on mount
   useEffect(() => {
-    executeAnalysis(inputText);
+    void executeAnalysis(inputText);
   }, []);
 
   // Compute held-out metrics lazily when opening Panel 6
   useEffect(() => {
-    if (activePanel === 'evaluation' && (!evalSnapshot || !lingSnapshot)) {
-      loadBenchmarks();
+    if (activePanel === 'evaluation' && (!evalSnapshot || !lingSnapshot) && !isEvaluating) {
+      void loadBenchmarks();
     }
-  }, [activePanel, evalSnapshot, lingSnapshot]);
+  }, [activePanel, evalSnapshot, lingSnapshot, isEvaluating]);
 
   const handleAnalyze = () => {
-    executeAnalysis(inputText);
+    void executeAnalysis(inputText);
   };
 
   const handleClear = () => {
@@ -140,7 +158,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                   Explainable NLP Laboratory
                 </h1>
                 <p className="mt-0.5 text-xs text-[#576159]">
-                  Inspect text normalization, POS tagging, named entities, TF-IDF Bayesian intent classification, and structured slots
+                  Inspect text normalization, Compromise.js POS &amp; NER, Xenova/all-MiniLM-L6-v2 sentence embedding intent classification, and structured slots
                 </p>
               </div>
             </div>
@@ -190,11 +208,11 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
             <div className="flex items-center space-x-2">
               <button
                 onClick={handleAnalyze}
-                disabled={!inputText.trim()}
+                disabled={!inputText.trim() || isAnalyzing}
                 className="flex items-center space-x-1.5 rounded-full bg-[#1f4d36] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#163827] transition-opacity disabled:opacity-40"
               >
                 <Play className="h-3 w-3 fill-current" />
-                <span>Execute NLP Pipeline</span>
+                <span>{isAnalyzing ? 'Running MiniLM...' : 'Execute NLP Pipeline'}</span>
               </button>
 
               <button
@@ -257,17 +275,17 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                   <div>
                     <h2 className="font-serif-editorial text-base font-bold text-[#19211c] flex items-center space-x-2">
                       <Layers className="h-4 w-4 text-[#1f4d36]" />
-                      <span>Multinomial Naive Bayes Intent Prediction</span>
+                      <span>Sentence Embedding Intent Prediction (Xenova/all-MiniLM-L6-v2)</span>
                     </h2>
                     <p className="text-[11px] text-[#576159]">
-                      Trained on 12 classes with TF-IDF unigrams, bigrams, negation scoping, and Lidstone smoothing
+                      384-d semantic vectors scored across {TRAINING_SAMPLES.length} training prototypes (12 classes × 80) + regularized Softmax linear head
                     </p>
                   </div>
                   <div className="text-right font-mono text-[11px] text-[#576159]">
                     <div>Latency: {analysisResult.pipelineLatencyMs} ms</div>
                     {analysisResult.intent.knownVocabCoverage !== undefined && (
                       <div>
-                        Domain vocab coverage: {(analysisResult.intent.knownVocabCoverage * 100).toFixed(0)}%
+                        Semantic alignment: {(analysisResult.intent.knownVocabCoverage * 100).toFixed(0)}%
                       </div>
                     )}
                   </div>
@@ -360,7 +378,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                     <div className="border-t border-[#f4efe4] pt-4">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                         <h4 className="text-xs font-bold text-[#19211c]">
-                          Feature Attribution (Log-Odds Evidence vs. Runner-Up):
+                          Semantic Evidence Attribution (Nearest Training Prototypes vs. Runner-Up Centroid):
                         </h4>
                         {analysisResult.intent.oovRejectionTriggered && (
                           <span className="rounded-full bg-[#ad5733]/10 border border-[#ad5733]/30 px-2.5 py-0.5 text-[10px] font-mono font-semibold text-[#ad5733]">
@@ -379,7 +397,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                                 {contrib.feature}
                               </code>
                               <span className="ml-1.5 text-[10px] font-mono uppercase text-[#838e85]">
-                                {contrib.kind}
+                                {contrib.kind === 'semantic_prototype' ? 'proto' : contrib.kind}
                               </span>
                             </div>
                             <span
@@ -400,13 +418,13 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                 <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 text-xs space-y-2 text-[#576159]">
                   <span className="font-bold text-[#19211c] flex items-center space-x-1.5">
                     <Info className="h-3.5 w-3.5 text-[#1f4d36]" />
-                    <span>How Intent Classification Powers FitMind:</span>
+                    <span>How Sentence Embedding Intent Classification Powers FitMind:</span>
                   </span>
                   <p>
-                    <strong>Purpose:</strong> By mapping user text to specific functional intents before generation, FitMind selects appropriate safety guidelines, prompts, and tone. Clause-bounded negation scoping (e.g. <code>neg_lose</code>) and OOV detection prevent false triggers.
+                    <strong>Semantic Understanding:</strong> Encoding queries into a 384-d unit vector with local ONNX <code className="text-[#1f4d36]">Xenova/all-MiniLM-L6-v2</code> captures paraphrases and synonyms naturally (for example, matching <em>&quot;shed belly weight&quot;</em> to <code>weight_loss</code> even if &quot;shed&quot; never appeared verbatim in training).
                   </p>
                   <p>
-                    <strong>Limitations:</strong> Highly ambiguous, short, or multi-topic prompts require secondary slot conflict resolution, which is managed in the Structured Entity panel.
+                    <strong>Limitations:</strong> Highly ambiguous prompts trigger a low-confidence margin warning, while multi-entity constraints rely on Compromise.js NER and the Structured Slot extractor.
                   </p>
                 </div>
               </div>
@@ -819,10 +837,11 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                     </p>
                   </div>
                   <button
-                    onClick={loadBenchmarks}
-                    className="rounded-full border border-[#d9d0bf] bg-[#fbf8f2] px-3 py-1 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-colors"
+                    onClick={() => void loadBenchmarks()}
+                    disabled={isEvaluating}
+                    className="rounded-full border border-[#d9d0bf] bg-[#fbf8f2] px-3 py-1 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-colors disabled:opacity-40"
                   >
-                    Re-compute metrics
+                    {isEvaluating ? 'Evaluating...' : 'Re-compute metrics'}
                   </button>
                 </div>
 
@@ -866,10 +885,10 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                       Model Architecture
                     </span>
                     <p className="font-serif-editorial text-lg font-bold text-[#19211c] mt-0.5">
-                      Multinomial NB
+                      MiniLM-L6-v2
                     </p>
                     <span className="text-[11px] text-[#838e85] font-mono">
-                      Unigram + Bigram + OOV
+                      384-d · {TRAINING_SAMPLES.length} train samples (12×80)
                     </span>
                   </div>
                 </div>

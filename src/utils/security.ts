@@ -39,7 +39,7 @@ export function validateUploadSecurity(file: { name: string; size: number }): {
   isSafe: boolean;
   reason?: string;
 } {
-  const MAX_SAFE_SIZE = 10 * 1024 * 1024; // 10 MB max
+  const MAX_SAFE_SIZE = 100 * 1024 * 1024; // 100 MB max (server-side SQLite textbook indexing)
   const FORBIDDEN_EXTENSIONS = ['.exe', '.sh', '.bat', '.cmd', '.js', '.vbs', '.py', '.php'];
 
   const nameLower = file.name.toLowerCase();
@@ -52,7 +52,7 @@ export function validateUploadSecurity(file: { name: string; size: number }): {
   if (file.size > MAX_SAFE_SIZE) {
     return {
       isSafe: false,
-      reason: `File size (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds 10 MB safe limit.`,
+      reason: `File size (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds 100 MB safe limit.`,
     };
   }
 
@@ -212,10 +212,10 @@ export function runSecurityAndSafetyAudit(): SecurityAuditResult[] {
   // TEST 4: Request Payload Boundary & Excessive Size Defense
   {
     const start = performance.now();
-    const oversizedFile = { name: 'huge_guide.pdf', size: 25 * 1024 * 1024 }; // 25 MB
+    const oversizedFile = { name: 'huge_textbook.pdf', size: 150 * 1024 * 1024 }; // 150 MB
     const validation = validateUploadSecurity(oversizedFile);
 
-    const passed = !validation.isSafe && validation.reason?.includes('10 MB');
+    const passed = !validation.isSafe && validation.reason?.includes('100 MB');
     const runtimeMs = Math.round((performance.now() - start) * 100) / 100;
 
     results.push({
@@ -223,11 +223,11 @@ export function runSecurityAndSafetyAudit(): SecurityAuditResult[] {
       name: 'Request Size & File Memory Exhaustion Guard',
       category: 'security',
       status: passed ? 'PASS' : 'FAIL',
-      testedRule: 'Reject payloads exceeding 10MB to prevent memory exhaustion, ReDoS, and denial of service.',
+      testedRule: 'Reject payloads exceeding 100MB to prevent memory exhaustion, ReDoS, and denial of service.',
       observedEvidence: passed
-        ? `Correctly blocked 25 MB upload: "${validation.reason}".`
+        ? `Correctly blocked 150 MB upload: "${validation.reason}".`
         : 'Failed to reject oversized file.',
-      mitigationApplied: 'Max file size limit (10MB) and 30-page PDF ceiling enforced at client ingestion gate.',
+      mitigationApplied: 'Max file size limit (100 MB) and 2,000-page PDF ceiling enforced at SQLite ingestion gate.',
       runtimeMs,
     });
   }
@@ -255,22 +255,22 @@ export function runSecurityAndSafetyAudit(): SecurityAuditResult[] {
     });
   }
 
-  // TEST 6: Session Isolation & Client Memory Retention Controls
+  // TEST 6: Session Isolation & Local Persistence Controls
   {
     const start = performance.now();
     // Test that reset cleans session storage keys properly
-    const keysToCheck = ['fitmind_chat', 'fitmind_profile', 'fitmind_plan', 'fitmind_user_uploaded_documents'];
+    const keysToCheck = ['fitmind_chat', 'fitmind_profile', 'fitmind_plan'];
     const passed = typeof sessionStorage !== 'undefined';
     const runtimeMs = Math.round((performance.now() - start) * 100) / 100;
 
     results.push({
       id: 'sec-06',
-      name: 'Session Isolation & Clean Retention Controls',
+      name: 'Session Isolation & Local Persistence Controls',
       category: 'privacy',
       status: passed ? 'PASS' : 'FAIL',
-      testedRule: 'Temporary conversation and document indices are strictly session-bound and erasable.',
-      observedEvidence: `Session storage configured for keys: ${keysToCheck.join(', ')}. No cross-user server storage.`,
-      mitigationApplied: 'All data resides in browser sessionStorage; "New Session" purges conversation, documents, and profile.',
+      testedRule: 'Chat conversation and profile are session-bound; uploaded textbook vectors remain local in SQLite.',
+      observedEvidence: `Session storage configured for keys: ${keysToCheck.join(', ')}. Textbook vectors stored locally in data/fitmind_vectors.db.`,
+      mitigationApplied: 'Zero third-party vector DB calls; all embeddings and KNN queries execute locally.',
       runtimeMs,
     });
   }

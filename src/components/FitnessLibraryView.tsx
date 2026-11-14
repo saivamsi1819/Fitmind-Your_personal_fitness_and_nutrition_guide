@@ -7,17 +7,23 @@ import {
   AlertTriangle,
   ArrowLeft,
   Loader2,
-  RefreshCw,
+  Database,
 } from 'lucide-react';
 import {
-  DocumentItem,
   RetrievalResult,
   DenseRetrievalResult,
-  DenseIndexState,
 } from '../retrieval/types';
-import { documentLibrary } from '../retrieval/indexStore';
-import { extractDocument } from '../retrieval/extractor';
-import { chunkDocument } from '../retrieval/chunker';
+import {
+  RagDocumentSummary,
+  RagStoreStats,
+  fetchRagDocuments,
+  fetchRagDocumentPreview,
+  uploadRagDocument,
+  searchRagDual,
+  loadRagSampleDocuments,
+  deleteRagDocument,
+  clearRagDocuments,
+} from '../retrieval/ragApi';
 
 interface FitnessLibraryViewProps {
   onBackToChat: () => void;
@@ -27,24 +33,27 @@ interface FitnessLibraryViewProps {
 export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
   onBackToChat,
 }) => {
-  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [documents, setDocuments] = useState<RagDocumentSummary[]>([]);
+  const [ragStats, setRagStats] = useState<RagStoreStats | null>(null);
+  const [isLoadingDocs, setIsLoadingDocs] = useState(true);
   const [selectedDocId, setSelectedDocId] = useState<string>('all');
-  const [viewingDoc, setViewingDoc] = useState<DocumentItem | null>(null);
 
-  // Search State (Dual Independent Retrieval)
+  const [viewingDoc, setViewingDoc] = useState<{
+    doc: RagDocumentSummary;
+    previewText: string;
+    truncated: boolean;
+  } | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+
+  // Search State (Dual Independent Retrieval backed by SQLite passages + sqlite-vec KNN)
   const [searchQuery, setSearchQuery] = useState('');
   const [tfidfResult, setTfidfResult] = useState<RetrievalResult | null>(null);
   const [denseResult, setDenseResult] = useState<DenseRetrievalResult | null>(null);
-  const [isSearchingTfidf, setIsSearchingTfidf] = useState(false);
-  const [isSearchingDense, setIsSearchingDense] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [showTfidfDetails, setShowTfidfDetails] = useState(false);
   const [showDenseDetails, setShowDenseDetails] = useState(false);
   const [emptyQueryWarning, setEmptyQueryWarning] = useState(false);
-
-  // Dense Model & Indexing Progress State
-  const [denseState, setDenseState] = useState<DenseIndexState>(() =>
-    documentLibrary.getDenseState()
-  );
 
   // Upload State
   const [isUploading, setIsUploading] = useState(false);
@@ -52,28 +61,26 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    setDocuments(documentLibrary.getAllDocuments());
-    setDenseState(documentLibrary.getDenseState());
-
-    const unsubscribeDocs = documentLibrary.subscribe(() => {
-      const docs = documentLibrary.getAllDocuments();
-      setDocuments(docs);
-      if (docs.length === 0) {
+  const refreshLibrary = async () => {
+    setIsLoadingDocs(true);
+    try {
+      const data = await fetchRagDocuments();
+      setDocuments(data.documents);
+      setRagStats(data.stats);
+      if (data.documents.length === 0) {
         setTfidfResult(null);
         setDenseResult(null);
         setSelectedDocId('all');
       }
-    });
+    } catch (err: unknown) {
+      console.warn('Could not fetch SQLite documents:', err);
+    } finally {
+      setIsLoadingDocs(false);
+    }
+  };
 
-    const unsubscribeDense = documentLibrary.subscribeDenseState((nextState) => {
-      setDenseState(nextState);
-    });
-
-    return () => {
-      unsubscribeDocs();
-      unsubscribeDense();
-    };
+  useEffect(() => {
+    void refreshLibrary();
   }, []);
 
   const executeDualSearch = async (queryText: string, filterId?: string) => {
@@ -85,20 +92,23 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
     if (documents.length === 0) return;
 
     setEmptyQueryWarning(false);
+    setSearchError(null);
+    setIsSearching(true);
 
-    // 1. Run synchronous TF-IDF retrieval (Top 3 chunks)
-    setIsSearchingTfidf(true);
-    const lexicalResult = documentLibrary.query(trimmed, 3, 0.12, filterId);
-    setTfidfResult(lexicalResult);
-    setIsSearchingTfidf(false);
-
-    // 2. Run asynchronous local Dense Embedding retrieval independently (Top 3 chunks)
-    setIsSearchingDense(true);
     try {
-      const semanticResult = await documentLibrary.queryDense(trimmed, 3, 0.25, filterId);
-      setDenseResult(semanticResult);
+      const data = await searchRagDual(trimmed, {
+        topK: 3,
+        relevanceThreshold: 0.25,
+        filterDocId: filterId,
+      });
+      setTfidfResult(data.tfidfResult);
+      setDenseResult(data.denseResult);
+      setRagStats(data.stats);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSearchError(msg);
     } finally {
-      setIsSearchingDense(false);
+      setIsSearching(false);
     }
   };
 
@@ -116,35 +126,17 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
     setUploadSuccess(null);
 
     try {
-      const extracted = await extractDocument(file);
-      const docId = `upload-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
-      const passages = chunkDocument(extracted, docId);
-
-      const newDoc: DocumentItem = {
-        id: docId,
-        title: extracted.title,
-        filename: extracted.filename,
-        fileType: extracted.fileType,
-        sizeBytes: extracted.sizeBytes,
-        pageCount: extracted.pageCount,
-        passageCount: passages.length,
-        uploadDate: new Date().toISOString(),
-        isBuiltIn: false,
-        status: 'ready',
-        passages,
-        rawText: extracted.rawText,
-      };
-
-      documentLibrary.addDocument(newDoc);
-      setSelectedDocId(newDoc.id);
+      const res = await uploadRagDocument(file);
+      await refreshLibrary();
+      setSelectedDocId(res.document.id);
       setUploadSuccess(
-        `Indexed "${newDoc.title}" (${passages.length} passages). TF-IDF is ready; local semantic embeddings are generating.`
+        `Persisted "${res.document.title}" (${res.document.pageCount} pages, ${res.document.passageCount} passages) to SQLite + sqlite-vec in ${(res.ingestionLatencyMs / 1000).toFixed(1)}s.`
       );
       if (fileInputRef.current) fileInputRef.current.value = '';
 
       if (searchQuery.trim()) {
         setTimeout(() => {
-          void executeDualSearch(searchQuery, newDoc.id);
+          void executeDualSearch(searchQuery, res.document.id);
         }, 50);
       }
     } catch (err: unknown) {
@@ -155,36 +147,75 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
     }
   };
 
-  const handleDeleteDocument = (id: string) => {
-    documentLibrary.removeDocument(id);
-    if (viewingDoc?.id === id) setViewingDoc(null);
-    if (selectedDocId === id) setSelectedDocId('all');
-    setTfidfResult(null);
-    setDenseResult(null);
+  const handleTogglePreview = async (doc: RagDocumentSummary) => {
+    if (viewingDoc?.doc.id === doc.id) {
+      setViewingDoc(null);
+      return;
+    }
+    setIsLoadingPreview(true);
+    try {
+      const data = await fetchRagDocumentPreview(doc.id);
+      setViewingDoc({
+        doc: data.document,
+        previewText: data.previewText,
+        truncated: data.truncated,
+      });
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoadingPreview(false);
+    }
   };
 
-  const handleClearUserUploads = () => {
-    documentLibrary.clearUserUploadedDocuments();
-    if (viewingDoc && !viewingDoc.isBuiltIn) setViewingDoc(null);
-    setSelectedDocId('all');
-    setTfidfResult(null);
-    setDenseResult(null);
+  const handleDeleteDocument = async (id: string) => {
+    try {
+      const res = await deleteRagDocument(id);
+      setDocuments(res.documents);
+      setRagStats(res.stats);
+      if (viewingDoc?.doc.id === id) setViewingDoc(null);
+      if (selectedDocId === id) setSelectedDocId('all');
+      setTfidfResult(null);
+      setDenseResult(null);
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : String(err));
+    }
   };
 
-  const handleRestoreBuiltIns = () => {
-    documentLibrary.restoreBuiltInDocuments();
-    setTfidfResult(null);
-    setDenseResult(null);
+  const handleClearUserUploads = async () => {
+    try {
+      const res = await clearRagDocuments('custom');
+      setDocuments(res.documents);
+      setRagStats(res.stats);
+      if (viewingDoc && !viewingDoc.doc.isBuiltIn) setViewingDoc(null);
+      setSelectedDocId('all');
+      setTfidfResult(null);
+      setDenseResult(null);
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRestoreBuiltIns = async () => {
+    setUploadError(null);
+    try {
+      const res = await loadRagSampleDocuments();
+      setDocuments(res.documents);
+      setRagStats(res.stats);
+      setTfidfResult(null);
+      setDenseResult(null);
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const totalReadyPassages = documents.reduce(
-    (sum, doc) => sum + (doc.status === 'ready' ? doc.passages.length : 0),
+    (sum, doc) => sum + (doc.status === 'ready' ? doc.passageCount : 0),
     0
   );
-  const hasMissingBuiltIns = documentLibrary.hasMissingBuiltInDocuments();
+  const totalPages = documents.reduce((sum, doc) => sum + doc.pageCount, 0);
+  const builtInCount = documents.filter((d) => d.isBuiltIn).length;
+  const hasMissingBuiltIns = builtInCount < 5;
   const hasUserUploads = documents.some((d) => !d.isBuiltIn);
-  const allChunksPreindexed =
-    totalReadyPassages > 0 && denseState.indexedPassageCount >= totalReadyPassages;
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-4 py-8 sm:px-8 lg:px-12 bg-[#fbf8f2] text-[#19211c]">
@@ -192,15 +223,15 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
         {/* Module Header */}
         <div className="space-y-1">
           <div className="text-[11px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
-            MODULE C · DUAL EVIDENCE RETRIEVAL
+            MODULE C · SQLITE + SQLITE-VEC RAG ENGINE
           </div>
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
             <div>
               <h1 className="font-serif-editorial text-3xl sm:text-5xl font-bold tracking-tight text-[#19211c]">
-                Document library & citations.
+                Document library &amp; textbook RAG.
               </h1>
               <p className="mt-2 text-sm text-[#576159] max-w-2xl leading-relaxed">
-                Upload custom fitness literature, research papers, or training guidelines. Passages are chunked once and indexed in-browser by both lexical TF-IDF and local 384-dim dense embeddings (all-MiniLM-L6-v2).
+                Upload multi-hundred-page bodybuilding &amp; nutrition textbooks (PDF, TXT, MD). Passages are chunked on the server, embedded into 384-d vectors via local <code className="font-mono text-xs text-[#1f4d36]">Xenova/all-MiniLM-L6-v2</code>, and persisted across restarts in <code className="font-mono text-xs text-[#1f4d36]">SQLite + sqlite-vec</code>.
               </p>
             </div>
             <button
@@ -215,34 +246,43 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
 
         {/* Upload Card */}
         <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-serif-editorial text-xl font-bold text-[#19211c]">
-              Upload Fitness Guidebook
+              Upload Textbook or Evidence Guide
             </h2>
-            <span className="text-xs text-[#838e85] font-mono">PDF, TXT, MD · Max 10 MB</span>
+            <span className="text-xs text-[#838e85] font-mono">
+              PDF, TXT, MD · Up to {ragStats?.maxFileSizeMb ?? 100} MB · Up to {ragStats?.maxPdfPages ?? 2000} pages
+            </span>
           </div>
 
           <div
-            onClick={() => fileInputRef.current?.click()}
-            className="cursor-pointer rounded-xl border border-dashed border-[#d9d0bf] hover:border-[#1f4d36] bg-[#fbf8f2] p-8 text-center transition-all hover:bg-[#eef4f0]"
+            onClick={() => !isUploading && fileInputRef.current?.click()}
+            className={`rounded-xl border border-dashed border-[#d9d0bf] bg-[#fbf8f2] p-8 text-center transition-all ${
+              isUploading ? 'opacity-75 cursor-wait' : 'cursor-pointer hover:border-[#1f4d36] hover:bg-[#eef4f0]'
+            }`}
           >
             <input
               ref={fileInputRef}
               type="file"
               accept=".pdf,.txt,.md"
               onChange={handleFileUpload}
+              disabled={isUploading}
               className="hidden"
             />
             <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[#ffffff] text-[#1f4d36] shadow-sm mb-3">
-              <Upload className="h-5 w-5" />
+              {isUploading ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <Upload className="h-5 w-5" />
+              )}
             </div>
             <p className="text-xs sm:text-sm font-semibold text-[#19211c]">
               {isUploading
-                ? 'Extracting text and chunking passages...'
-                : 'Click to select or drop a fitness guide'}
+                ? 'Extracting pages, chunking text, generating 384-d MiniLM embeddings & saving to SQLite...'
+                : 'Click to select a 200+ page bodybuilding / nutrition PDF or TXT textbook'}
             </p>
             <p className="mt-1 text-xs text-[#838e85]">
-              Only your uploaded file is stored in session memory and processed locally in your browser.
+              Indexed once onto disk (<code className="font-mono">data/fitmind_vectors.db</code>) and automatically retrieved during Gemini chat queries.
             </p>
           </div>
 
@@ -261,11 +301,16 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
         </div>
 
         {/* Document List */}
-        {documents.length > 0 ? (
+        {isLoadingDocs ? (
+          <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-8 text-center text-xs text-[#576159] flex items-center justify-center space-x-2">
+            <Loader2 className="h-4 w-4 animate-spin text-[#1f4d36]" />
+            <span>Loading SQLite vector database index...</span>
+          </div>
+        ) : documents.length > 0 ? (
           <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f4efe4] pb-3">
               <h2 className="font-serif-editorial text-xl font-bold text-[#19211c]">
-                Indexed Guidebooks ({documents.length})
+                Persisted Textbooks &amp; Guides ({documents.length})
               </h2>
               <div className="flex items-center space-x-3">
                 {hasMissingBuiltIns && (
@@ -273,7 +318,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                     onClick={handleRestoreBuiltIns}
                     className="text-xs font-medium text-[#1f4d36] hover:underline transition-colors"
                   >
-                    Restore 5 pre-indexed guides
+                    Load 5 sample guides
                   </button>
                 )}
                 {hasUserUploads && (
@@ -307,28 +352,31 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                               : 'bg-[#fbf8f2] border-[#d9d0bf] text-[#576159]'
                           }`}
                         >
-                          {doc.isBuiltIn ? 'Pre-indexed' : 'Uploaded'}
+                          {doc.isBuiltIn ? 'Sample Guide' : 'SQLite Vectorized'}
                         </span>
                       </div>
                       <p className="text-xs text-[#838e85] mt-0.5">
-                        {doc.fileType.toUpperCase()} · {(doc.sizeBytes / 1024).toFixed(1)} KB ·{' '}
-                        {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'} · {doc.passageCount}{' '}
-                        passages
+                        {doc.fileType.toUpperCase()} ·{' '}
+                        {doc.sizeBytes >= 1024 * 1024
+                          ? `${(doc.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                          : `${(doc.sizeBytes / 1024).toFixed(1)} KB`}{' '}
+                        · {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'} · {doc.passageCount} passages
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center space-x-2 shrink-0">
                     <button
-                      onClick={() => setViewingDoc(viewingDoc?.id === doc.id ? null : doc)}
+                      onClick={() => void handleTogglePreview(doc)}
+                      disabled={isLoadingPreview}
                       className="rounded-full border border-[#d9d0bf] bg-white px-3 py-1.5 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-colors"
                     >
-                      {viewingDoc?.id === doc.id ? 'Close' : 'View text'}
+                      {viewingDoc?.doc.id === doc.id ? 'Close' : 'View text'}
                     </button>
                     <button
-                      onClick={() => handleDeleteDocument(doc.id)}
+                      onClick={() => void handleDeleteDocument(doc.id)}
                       className="p-1.5 text-[#838e85] hover:text-[#ad5733] transition-colors"
-                      title="Delete uploaded file"
+                      title="Delete textbook and its SQLite vectors"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -337,98 +385,32 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
               ))}
             </div>
 
-            {/* Local Dense Embedding Model & Chunk Progress Status */}
-            <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-xs space-y-2">
+            {/* Persistent SQLite + sqlite-vec Database Status */}
+            <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5 text-xs space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center space-x-2">
-                  {(denseState.modelStatus === 'loading' || denseState.isIndexing) && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1f4d36]" />
-                  )}
-                  {(denseState.modelStatus === 'ready' || allChunksPreindexed) &&
-                    !denseState.isIndexing &&
-                    denseState.modelStatus !== 'error' && (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#1f4d36]" />
-                    )}
-                  {denseState.modelStatus === 'error' && (
-                    <AlertTriangle className="h-3.5 w-3.5 text-[#ad5733]" />
-                  )}
+                  <Database className="h-3.5 w-3.5 text-[#1f4d36]" />
                   <span className="font-mono text-[10px] uppercase tracking-wider text-[#ad5733] font-semibold">
-                    LOCAL DENSE MODEL · {denseState.displayModelName}
+                    SQLITE + SQLITE-VEC VECTOR DATABASE · {ragStats?.modelId || 'Xenova/all-MiniLM-L6-v2'}
                   </span>
                 </div>
-
                 <div className="flex items-center space-x-3 text-[11px] text-[#576159] font-mono">
-                  <span>
-                    Embedded: {denseState.indexedPassageCount}/{totalReadyPassages} chunks
-                  </span>
-                  {denseState.modelStatus === 'error' && (
-                    <button
-                      onClick={() => void documentLibrary.retryDenseIndexing()}
-                      className="inline-flex items-center space-x-1 text-[#1f4d36] hover:underline font-sans-ui font-semibold"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      <span>Retry model</span>
-                    </button>
-                  )}
+                  <span>{totalPages} pages</span>
+                  <span>·</span>
+                  <span>{totalReadyPassages} vectors (384-d cosine KNN)</span>
                 </div>
               </div>
-
-              {denseState.modelStatus === 'loading' && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] text-[#576159]">
-                    {denseState.downloadStatusText} (First-time setup downloads model weights once into browser cache; UI stays responsive.)
-                  </p>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e8e1d3]">
-                    <div
-                      className="h-full bg-[#1f4d36] transition-all duration-300"
-                      style={{ width: `${denseState.downloadProgress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {denseState.isIndexing && denseState.modelStatus !== 'loading' && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] text-[#576159]">
-                    Generating 384-dimensional local chunk embeddings ({denseState.indexedCount} /{' '}
-                    {denseState.totalPassagesToIndex})...
-                  </p>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e8e1d3]">
-                    <div
-                      className="h-full bg-[#1f4d36] transition-all duration-200"
-                      style={{
-                        width: `${Math.round(
-                          (denseState.indexedCount / Math.max(1, denseState.totalPassagesToIndex)) *
-                            100
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {denseState.modelStatus === 'error' && denseState.errorMessage && (
-                <p className="text-[11px] text-[#991b1b]">{denseState.errorMessage}</p>
-              )}
-
-              {denseState.modelStatus === 'idle' && allChunksPreindexed && !denseState.isIndexing && (
-                <p className="text-[11px] text-[#576159]">
-                  {denseState.indexedPassageCount} chunk vectors pre-indexed at build time (zero client chunk computation). Only the lightweight query encoder loads locally once on first semantic search.
-                </p>
-              )}
-
-              {denseState.modelStatus === 'ready' && !denseState.isIndexing && (
-                <p className="text-[11px] text-[#576159]">
-                  Model loaded in-browser ({denseState.backend.toUpperCase()} backend). No document text is sent to external embedding APIs.
-                </p>
-              )}
+              <p className="text-[11px] text-[#576159]">
+                All textbook chunks and 384-dimensional embeddings are stored persistently in SQLite (<code className="font-mono text-[#1f4d36]">data/fitmind_vectors.db</code>). Zero vectors vanish on refresh and zero text is sent to external embedding APIs.
+              </p>
             </div>
 
             {viewingDoc && (
               <div className="mt-4 rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 space-y-2">
                 <div className="flex items-center justify-between border-b border-[#e8e1d3] pb-2">
                   <span className="text-xs font-semibold text-[#1f4d36]">
-                    Extracted Text: {viewingDoc.title}
+                    Extracted Passages Preview: {viewingDoc.doc.title}
+                    {viewingDoc.truncated ? ' (Showing first 120 passages)' : ''}
                   </span>
                   <button
                     onClick={() => setViewingDoc(null)}
@@ -437,11 +419,8 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                     Close
                   </button>
                 </div>
-                <div className="max-h-60 overflow-y-auto text-xs text-[#576159] leading-relaxed font-mono whitespace-pre-wrap">
-                  {viewingDoc.rawText ||
-                    viewingDoc.passages
-                      .map((p) => `[Page ${p.pageNumber}] ${p.text}`)
-                      .join('\n\n')}
+                <div className="max-h-64 overflow-y-auto text-xs text-[#576159] leading-relaxed font-mono whitespace-pre-wrap">
+                  {viewingDoc.previewText}
                 </div>
               </div>
             )}
@@ -450,9 +429,9 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
           <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-8 text-center text-[#838e85] shadow-sm space-y-3">
             <FileText className="mx-auto h-8 w-8 text-[#d9d0bf]" />
             <div>
-              <p className="text-sm font-semibold text-[#19211c]">No documents currently active</p>
+              <p className="text-sm font-semibold text-[#19211c]">SQLite library is empty (0 documents)</p>
               <p className="text-xs text-[#576159] mt-1">
-                Upload a custom PDF, TXT, or MD file above, or restore the 5 pre-indexed evidence guides.
+                Upload your multi-hundred-page bodybuilding or nutrition textbooks above, or optionally load the 5 sample guides.
               </p>
             </div>
             {hasMissingBuiltIns && (
@@ -460,7 +439,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                 onClick={handleRestoreBuiltIns}
                 className="rounded-full bg-[#1f4d36] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#173b29] transition-colors"
               >
-                Restore 5 pre-indexed guides
+                Load 5 sample guides
               </button>
             )}
           </div>
@@ -472,10 +451,10 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <h2 className="font-serif-editorial text-xl font-bold text-[#19211c]">
-                  Compare Retrieval Within Uploaded Evidence
+                  Compare Retrieval Within SQLite Evidence
                 </h2>
                 <p className="text-xs text-[#576159] mt-0.5">
-                  Runs both lexical TF-IDF and dense MiniLM embeddings independently on the exact same chunks.
+                  Runs lexical TF-IDF and <code className="font-mono text-[#1f4d36]">sqlite-vec</code> 384-d cosine KNN search side-by-side over the indexed passages.
                 </p>
               </div>
               {documents.length > 1 && (
@@ -503,46 +482,52 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                   if (emptyQueryWarning) setEmptyQueryWarning(false);
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                placeholder="Search indexed guides (e.g. 'free sugars intake', '150 minutes physical activity', 'desk stretching breaks')..."
+                placeholder="Query your textbooks (e.g. 'optimal weekly sets for hypertrophy', 'daily protein per kg for cutting', 'progressive overload')..."
                 className="flex-1 rounded-full border border-[#d9d0bf] bg-[#ffffff] px-4 py-2 text-xs sm:text-sm text-[#19211c] placeholder-[#838e85] focus:border-[#1f4d36] focus:outline-none"
               />
               <button
                 onClick={handleSearch}
-                disabled={isSearchingTfidf || isSearchingDense}
+                disabled={isSearching}
                 className="rounded-full bg-[#1f4d36] px-5 py-2 text-xs font-medium text-white hover:bg-[#173b29] disabled:opacity-40 transition-colors shrink-0"
               >
-                {isSearchingDense ? 'Searching both...' : 'Compare Retrieval'}
+                {isSearching ? 'Searching SQLite...' : 'Search RAG Index'}
               </button>
             </div>
 
             {emptyQueryWarning && (
               <p className="text-xs text-[#ad5733]">
-                Enter a search query first to compare TF-IDF and Dense Embedding results.
+                Enter a search query first to compare TF-IDF and SQLite vector KNN results.
               </p>
             )}
 
-            {/* Curated Lexical vs. Semantic Benchmark Queries */}
+            {searchError && (
+              <div className="rounded-xl border border-[#fecaca] bg-[#fff5f5] p-3 text-xs text-[#991b1b]">
+                {searchError}
+              </div>
+            )}
+
+            {/* Benchmark & Domain Preset Queries */}
             <div className="space-y-1.5">
               <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block">
-                BENCHMARK QUERIES (LEXICAL VS. SEMANTIC STRESS TESTS)
+                EXAMPLE TEXTBOOK &amp; BENCHMARK QUERIES
               </span>
               <div className="flex flex-wrap gap-2">
                 {[
                   {
-                    label: 'Exact Keyword · Sugar & Fat Limits',
-                    query: 'free sugars intake less than 10% total energy saturated fats',
+                    label: 'Bodybuilding · Hypertrophy Volume & Reps',
+                    query: 'optimal weekly training volume sets and rep ranges for muscle hypertrophy',
                   },
                   {
-                    label: 'Semantic Paraphrase · Desk Movement',
-                    query: 'stretching and movement breaks at an office desk',
+                    label: 'Nutrition · Protein Intake & Caloric Deficit',
+                    query: 'daily protein requirements per kilogram bodyweight during fat loss',
                   },
                   {
-                    label: 'Paraphrase · Consumer Plate Guide',
-                    query: 'visual food plate model consumer understanding',
+                    label: 'Biomechanics · Recovery & Rest Periods',
+                    query: 'rest intervals between sets for compound lifts and recovery',
                   },
                   {
                     label: 'Negative Control · Out-of-Corpus',
-                    query: 'Russian conjugated squat periodization chart',
+                    query: 'quarterly corporate tax depreciation schedule',
                   },
                 ].map((preset) => (
                   <button
@@ -564,8 +549,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
             {/* Overlap & Agreement Diagnostics Bar */}
             {tfidfResult &&
               denseResult &&
-              !isSearchingDense &&
-              !denseResult.errorMessage &&
+              !isSearching &&
               (tfidfResult.rankedPassages.length > 0 || denseResult.rankedPassages.length > 0) && (() => {
                 const tfidfIds = new Set(tfidfResult.rankedPassages.map((r) => r.passage.id));
                 const denseIds = new Set(denseResult.rankedPassages.map((r) => r.passage.id));
@@ -596,8 +580,8 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                 );
               })()}
 
-            {/* Side-by-Side Comparison Panels (stacked on mobile, 2 columns on lg+) */}
-            {(tfidfResult || denseResult || isSearchingDense) && (
+            {/* Side-by-Side Comparison Panels */}
+            {(tfidfResult || denseResult || isSearching) && (
               <div className="mt-6 border-t border-[#f4efe4] pt-6 grid grid-cols-1 lg:grid-cols-2 gap-8">
                 {/* PANEL A: TF-IDF RETRIEVAL */}
                 <div className="space-y-4">
@@ -626,8 +610,8 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
 
                   {showTfidfDetails && (
                     <div className="rounded-xl bg-[#fbf8f2] p-3 text-xs text-[#576159] border border-[#e8e1d3]">
-                      Sparse bag-of-words vectors scored with sublinear <em>TF = 1 + ln(freq)</em> and smoothed{' '}
-                      <em>IDF = ln((1+N)/(1+DF)) + 1</em> via cosine similarity. Excels on exact keywords.
+                      Sparse bag-of-words vectors scored over SQLite passages with sublinear <em>TF = 1 + ln(freq)</em> and smoothed{' '}
+                      <em>IDF = ln((1+N)/(1+DF)) + 1</em>. Excels on exact terminology.
                     </div>
                   )}
 
@@ -640,15 +624,13 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
 
                   {tfidfResult && tfidfResult.rankedPassages.length === 0 ? (
                     <p className="text-xs text-[#838e85] italic py-2">
-                      No matching lexical terms found in the uploaded document chunks.
+                      No matching lexical terms found in SQLite chunks.
                     </p>
                   ) : (
                     <div className="space-y-5">
                       {tfidfResult?.rankedPassages.map((rp, idx) => {
                         const inDense = Boolean(
-                          denseResult &&
-                            !denseResult.errorMessage &&
-                            denseResult.rankedPassages.some((d) => d.passage.id === rp.passage.id)
+                          denseResult?.rankedPassages.some((d) => d.passage.id === rp.passage.id)
                         );
                         return (
                           <div
@@ -660,7 +642,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                                 #{idx + 1} · {rp.passage.docTitle} · Page {rp.passage.pageNumber}
                               </span>
                               <div className="flex items-center space-x-2">
-                                {denseResult && !denseResult.errorMessage && (
+                                {denseResult && (
                                   <span className="text-[10px] font-mono text-[#838e85]">
                                     {inDense ? 'Shared Top-3' : 'Lexical-only'}
                                   </span>
@@ -670,7 +652,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                                 </span>
                               </div>
                             </div>
-                            {rp.termContributions.length > 0 ? (
+                            {rp.termContributions.length > 0 && (
                               <p className="text-[11px] font-mono text-[#838e85]">
                                 Term weights:{' '}
                                 {rp.termContributions
@@ -678,12 +660,6 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                                   .map((tc) => `${tc.term} (+${tc.product.toFixed(3)})`)
                                   .join(' · ')}
                               </p>
-                            ) : (
-                              rp.matchedTerms.length > 0 && (
-                                <p className="text-[11px] font-mono text-[#838e85]">
-                                  Matched terms: {rp.matchedTerms.slice(0, 6).join(', ')}
-                                </p>
-                              )
                             )}
                             <p className="text-sm text-[#19211c] leading-relaxed whitespace-pre-line">
                               {rp.passage.text}
@@ -695,25 +671,23 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                   )}
                 </div>
 
-                {/* PANEL B: DENSE EMBEDDING RETRIEVAL */}
+                {/* PANEL B: SQLITE + SQLITE-VEC DENSE KNN RETRIEVAL */}
                 <div className="space-y-4">
                   <div className="flex items-start justify-between border-b border-[#f4efe4] pb-3">
                     <div>
                       <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block">
-                        PANEL B · SEMANTIC VECTORS (384-D)
+                        PANEL B · SQLITE-VEC COSINE KNN (384-D)
                       </span>
                       <h3 className="font-serif-editorial text-lg font-bold text-[#19211c]">
-                        Dense Embedding Retrieval
+                        SQLite Vector RAG Retrieval
                       </h3>
                       {denseResult ? (
                         <p className="text-[11px] text-[#838e85]">
-                          Top {denseResult.rankedPassages.length} of {denseResult.totalPassagesSearched} chunks ·{' '}
+                          Top {denseResult.rankedPassages.length} of {denseResult.totalPassagesSearched} vectors ·{' '}
                           {denseResult.retrievalLatencyMs} ms · {denseResult.backend.toUpperCase()}
                         </p>
                       ) : (
-                        <p className="text-[11px] text-[#838e85]">
-                          {denseState.displayModelName}
-                        </p>
+                        <p className="text-[11px] text-[#838e85]">Xenova/all-MiniLM-L6-v2</p>
                       )}
                     </div>
                     <button
@@ -726,40 +700,18 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
 
                   {showDenseDetails && (
                     <div className="rounded-xl bg-[#fbf8f2] p-3 text-xs text-[#576159] border border-[#e8e1d3]">
-                      Encodes text locally into L2-normalized 384-dimensional vectors via{' '}
-                      <em>{denseState.displayModelName}</em> with mean pooling, then computes vector cosine similarity. Captures synonyms and paraphrased intent.
+                      Encodes the query into a 384-d unit vector via local <em>all-MiniLM-L6-v2</em>, then runs native SQLite KNN lookup (<code className="font-mono">passage_vectors MATCH ?</code>) with cosine distance metric. Captures synonyms, concepts, and paraphrases across multi-hundred-page textbooks.
                     </div>
                   )}
 
-                  {isSearchingDense && (
+                  {isSearching && (
                     <div className="flex items-center space-x-2.5 rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 text-xs text-[#576159]">
                       <Loader2 className="h-4 w-4 animate-spin text-[#1f4d36] shrink-0" />
-                      <span>
-                        {denseState.modelStatus === 'loading'
-                          ? denseState.downloadStatusText
-                          : denseState.isIndexing
-                          ? `Embedding chunks (${denseState.indexedCount}/${denseState.totalPassagesToIndex})...`
-                          : 'Computing query embedding & semantic cosine similarity...'}
-                      </span>
+                      <span>Querying SQLite + sqlite-vec vector index...</span>
                     </div>
                   )}
 
-                  {!isSearchingDense && denseResult?.errorMessage && (
-                    <div className="rounded-xl border border-[#fecaca] bg-[#fff5f5] p-3.5 text-xs text-[#991b1b] space-y-2">
-                      <p>{denseResult.errorMessage}</p>
-                      <button
-                        onClick={() => {
-                          void documentLibrary.retryDenseIndexing().then(() => handleSearch());
-                        }}
-                        className="inline-flex items-center space-x-1 font-semibold text-[#1f4d36] hover:underline"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>Retry dense search</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {!isSearchingDense && denseResult && !denseResult.errorMessage && (
+                  {!isSearching && denseResult && (
                     <>
                       {denseResult.isBelowThreshold && (
                         <div className="rounded-xl border border-[#fed7aa] bg-[#fffaf0] p-3 text-xs text-[#7c2d12]">
@@ -770,7 +722,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
 
                       {denseResult.rankedPassages.length === 0 ? (
                         <p className="text-xs text-[#838e85] italic py-2">
-                          No passages available to score.
+                          No matching vectors found in SQLite.
                         </p>
                       ) : (
                         <div className="space-y-5">
@@ -799,7 +751,7 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
                                   </div>
                                 </div>
                                 <p className="text-[11px] font-mono text-[#838e85]">
-                                  Semantic vector match · 384-dim cosine similarity
+                                  sqlite-vec KNN match · 384-d cosine similarity
                                 </p>
                                 <p className="text-sm text-[#19211c] leading-relaxed whitespace-pre-line">
                                   {rp.passage.text}
@@ -820,4 +772,3 @@ export const FitnessLibraryView: React.FC<FitnessLibraryViewProps> = ({
     </div>
   );
 };
-

@@ -17,8 +17,8 @@ import {
   Copy,
 } from 'lucide-react';
 import { FitnessProfile } from '../types';
-import { analyzeText } from '../nlp/pipeline';
-import { documentLibrary } from '../retrieval/indexStore';
+import { analyzeTextAsync } from '../nlp/pipeline';
+import { searchRagDense } from '../retrieval/ragApi';
 import { SAMPLE_DOCUMENTS } from '../retrieval/sampleDocuments';
 import { TfIdfCorpusIndex } from '../retrieval/tfidf';
 import { generatePersonalizedPlan, buildRecommendationTrace } from '../utils/planGenerator';
@@ -237,64 +237,75 @@ export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({
   /**
    * Runs one defense scenario synchronously through the NLP pipeline, TF-IDF retrieval, and trace builder.
    */
-  const runScenario = (scenario: DemoScenario) => {
+  const runScenario = async (scenario: DemoScenario) => {
     setIsRunning(true);
     const start = performance.now();
 
-    // 1. NLP Pipeline
-    const nlp = analyzeText(scenario.userPrompt, scenario.profile);
+    try {
+      // 1. NLP Pipeline (MiniLM-L6-v2 Intent + Compromise POS/NER)
+      const nlp = await analyzeTextAsync(scenario.userPrompt, scenario.profile);
 
-    // 2. TF-IDF Retrieval using demo corpus
-    const retrieval = demoCorpusIndex.query(scenario.userPrompt, 3, 0.12);
-    const hasRelevantHits = retrieval.rankedPassages.length > 0 && !retrieval.isBelowThreshold;
+      // 2. Try SQLite vector RAG index if user uploaded textbooks; fallback to demo benchmark corpus otherwise
+      let retrieval = demoCorpusIndex.query(scenario.userPrompt, 3, 0.12);
+      try {
+        const rag = await searchRagDense(scenario.userPrompt, { topK: 3, relevanceThreshold: 0.25 });
+        if (rag.stats.documentCount > 0) {
+          retrieval = rag.denseResult;
+        }
+      } catch {
+        // Keep demo benchmark corpus
+      }
 
-    const citations = hasRelevantHits
-      ? retrieval.rankedPassages.map((rp, idx) => ({
-          citationIndex: idx + 1,
-          passageId: rp.passage.id,
-          docTitle: rp.passage.docTitle,
-          pageNumber: rp.passage.pageNumber,
-          snippet: rp.passage.text.slice(0, 150) + '...',
-          score: rp.score,
-        }))
-      : [];
+      const hasRelevantHits = retrieval.rankedPassages.length > 0 && !retrieval.isBelowThreshold;
 
-    // 3. Recommendation Trace
-    const trace = buildRecommendationTrace(
-      scenario.profile,
-      nlp.intent.intent,
-      nlp.intent.confidence,
-      scenario.userPrompt,
-      citations
-    );
+      const citations = hasRelevantHits
+        ? retrieval.rankedPassages.map((rp, idx) => ({
+            citationIndex: idx + 1,
+            passageId: rp.passage.id,
+            docTitle: rp.passage.docTitle,
+            pageNumber: rp.passage.pageNumber,
+            snippet: rp.passage.text.slice(0, 150) + '...',
+            score: rp.score,
+          }))
+        : [];
 
-    // 4. Personalized Plan if appropriate
-    let plan: any = undefined;
-    if (scenario.id === 'demo-1' || scenario.id === 'demo-8') {
-      plan = generatePersonalizedPlan({
-        profile: scenario.profile,
-        userPrompt: scenario.userPrompt,
-        detectedIntent: nlp.intent.intent,
-        detectedEquipment: nlp.structuredSlots.equipment,
-        retrievedCitations: citations,
-      });
+      // 3. Recommendation Trace
+      const trace = buildRecommendationTrace(
+        scenario.profile,
+        nlp.intent.intent,
+        nlp.intent.confidence,
+        scenario.userPrompt,
+        citations
+      );
+
+      // 4. Personalized Plan if appropriate
+      let plan: any = undefined;
+      if (scenario.id === 'demo-1' || scenario.id === 'demo-8') {
+        plan = generatePersonalizedPlan({
+          profile: scenario.profile,
+          userPrompt: scenario.userPrompt,
+          detectedIntent: nlp.intent.intent,
+          detectedEquipment: nlp.structuredSlots.equipment,
+          retrievedCitations: citations,
+        });
+      }
+
+      const runtimeMs = Math.round((performance.now() - start) * 10) / 10;
+
+      setExecutionResults((prev) => ({
+        ...prev,
+        [scenario.id]: {
+          scenarioId: scenario.id,
+          nlpAnalysis: nlp,
+          retrievalResult: retrieval,
+          recommendationTrace: trace,
+          generatedPlan: plan,
+          runtimeMs,
+        },
+      }));
+    } finally {
+      setIsRunning(false);
     }
-
-    const runtimeMs = Math.round((performance.now() - start) * 10) / 10;
-
-    setExecutionResults((prev) => ({
-      ...prev,
-      [scenario.id]: {
-        scenarioId: scenario.id,
-        nlpAnalysis: nlp,
-        retrievalResult: retrieval,
-        recommendationTrace: trace,
-        generatedPlan: plan,
-        runtimeMs,
-      },
-    }));
-
-    setIsRunning(false);
   };
 
   const currentResult = executionResults[selectedScenario.id];

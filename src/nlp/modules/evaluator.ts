@@ -1,16 +1,8 @@
-import { EvaluationMetrics } from '../types';
+import { EvaluationMetrics, IntentPrediction } from '../types';
 import { HELD_OUT_TEST_SET } from '../data/evaluationData';
-import { intentClassifier } from './intentClassifier';
+import { intentClassifier, classifyIntentBatchAsync } from './intentClassifier';
 
-/**
- * Executes evaluation of the classifier on the held-out test set.
- * Calculates REAL, UN-HARDCODED observed metrics:
- * - Overall Accuracy
- * - Confusion Matrix
- * - Per-class Precision, Recall, and Support
- * - Macro-Averaged F1 Score
- */
-export function runEvaluation(): {
+export interface EvaluationSnapshot {
   metrics: EvaluationMetrics;
   sampleResults: {
     id: string;
@@ -22,7 +14,9 @@ export function runEvaluation(): {
     testType?: string;
     notes?: string;
   }[];
-} {
+}
+
+function buildMetricsFromPredictions(predictions: IntentPrediction[]): EvaluationSnapshot {
   const samples = HELD_OUT_TEST_SET;
   const testCount = samples.length;
 
@@ -30,8 +24,8 @@ export function runEvaluation(): {
   const confusionMatrix: Record<string, Record<string, number>> = {};
   const classes = new Set<string>();
 
-  const sampleResults = samples.map((sample) => {
-    const prediction = intentClassifier.predict(sample.text);
+  const sampleResults = samples.map((sample, idx) => {
+    const prediction = predictions[idx];
     const isCorrect = prediction.intent === sample.trueIntent;
     if (isCorrect) correctCount++;
 
@@ -58,7 +52,6 @@ export function runEvaluation(): {
 
   const accuracy = Math.round((correctCount / testCount) * 1000) / 1000;
 
-  // Compute per-class Precision, Recall, and F1
   const perClassMetrics: EvaluationMetrics['perClassMetrics'] = {};
   let sumPrecision = 0;
   let sumRecall = 0;
@@ -71,13 +64,9 @@ export function runEvaluation(): {
     let fn = 0;
 
     for (const r of sampleResults) {
-      if (r.predictedIntent === c && r.trueIntent === c) {
-        tp++;
-      } else if (r.predictedIntent === c && r.trueIntent !== c) {
-        fp++;
-      } else if (r.predictedIntent !== c && r.trueIntent === c) {
-        fn++;
-      }
+      if (r.predictedIntent === c && r.trueIntent === c) tp++;
+      else if (r.predictedIntent === c && r.trueIntent !== c) fp++;
+      else if (r.predictedIntent !== c && r.trueIntent === c) fn++;
     }
 
     const precision = tp + fp > 0 ? tp / (tp + fp) : 0;
@@ -103,16 +92,28 @@ export function runEvaluation(): {
   const macroRecall = evaluatedClassCount > 0 ? Math.round((sumRecall / evaluatedClassCount) * 1000) / 1000 : 0;
   const macroF1 = evaluatedClassCount > 0 ? Math.round((sumF1 / evaluatedClassCount) * 1000) / 1000 : 0;
 
-  const metrics: EvaluationMetrics = {
-    testCount,
-    accuracy,
-    macroPrecision,
-    macroRecall,
-    macroF1,
-    confusionMatrix,
-    perClassMetrics,
-    evaluatedAt: new Date().toISOString(),
+  return {
+    metrics: {
+      testCount,
+      accuracy,
+      macroPrecision,
+      macroRecall,
+      macroF1,
+      confusionMatrix,
+      perClassMetrics,
+      evaluatedAt: new Date().toISOString(),
+    },
+    sampleResults,
   };
-
-  return { metrics, sampleResults };
 }
+
+export async function runEvaluationAsync(): Promise<EvaluationSnapshot> {
+  const predictions = await classifyIntentBatchAsync(HELD_OUT_TEST_SET.map((s) => s.text));
+  return buildMetricsFromPredictions(predictions);
+}
+
+export function runEvaluation(): EvaluationSnapshot {
+  const predictions = HELD_OUT_TEST_SET.map((s) => intentClassifier.predict(s.text));
+  return buildMetricsFromPredictions(predictions);
+}
+

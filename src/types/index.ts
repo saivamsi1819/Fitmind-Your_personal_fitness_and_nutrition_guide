@@ -67,6 +67,25 @@ export interface ExerciseItem {
   targetMuscles: string[];
 }
 
+export interface MealNutrition {
+  mealName: string;
+  foods: string;
+  calories: number;
+  macros: string;
+  helpfulnessRationale: string;
+}
+
+export interface DailyNutritionGuidance {
+  totalCalories: number;
+  macros: {
+    protein: string;
+    carbs: string;
+    fats: string;
+  };
+  meals: MealNutrition[];
+  dailyRationale: string;
+}
+
 export interface WorkoutSession {
   id: string;
   dayNumber: number;
@@ -76,6 +95,7 @@ export interface WorkoutSession {
   warmUp: string[];
   exercises: ExerciseItem[];
   coolDown: string[];
+  nutritionGuidance?: DailyNutritionGuidance;
 }
 
 export interface ProgressionGuidelines {

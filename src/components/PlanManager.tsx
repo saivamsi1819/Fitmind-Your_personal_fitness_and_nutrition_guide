@@ -11,9 +11,10 @@ import {
   Shield,
   RotateCcw,
   Eye,
+  Utensils,
 } from 'lucide-react';
 import { FitnessPlan, FitnessProfile, PlanVersionDiff, UserFeedback, FitnessGoal, ExperienceLevel } from '../types';
-import { adjustPlanWithFeedback, generatePersonalizedPlan } from '../utils/planGenerator';
+import { adjustPlanWithFeedback, generatePersonalizedPlan, generateSessionNutrition } from '../utils/planGenerator';
 import { HighlightedEquipmentText } from './EquipmentText';
 import { findExerciseByTerm } from '../utils/visualCatalog';
 
@@ -426,6 +427,74 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
           </div>
         </div>
         )}
+
+        {/* Daily Nutrition & Meal Breakdown for Current Session */}
+        {(() => {
+          const nutritionGuidance = currentSession.nutritionGuidance || generateSessionNutrition(currentSession.dayNumber, activePlan.goal as string);
+          return (
+          <div className="rounded-2xl border border-[#d2e3d7] bg-[#eef4f0]/60 p-6 sm:p-8 space-y-6 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#d2e3d7] pb-4">
+              <div>
+                <div className="flex items-center space-x-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1f4d36] text-white shadow-sm">
+                    <Utensils className="h-5 w-5" />
+                  </div>
+                  <h3 className="font-serif-editorial text-2xl font-bold text-[#19211c]">
+                    Daily Nutrition & Meal Breakdown ({currentSession.dayName.split(':')[0]})
+                  </h3>
+                </div>
+                <p className="text-xs text-[#576159] mt-1.5 max-w-3xl leading-relaxed">
+                  {nutritionGuidance.dailyRationale}
+                </p>
+              </div>
+
+              <div className="flex items-center space-x-3 shrink-0">
+                <div className="rounded-xl bg-white border border-[#d2e3d7] px-4 py-2 text-center shadow-sm">
+                  <span className="text-[10px] font-mono uppercase text-[#838e85] block">Target Calories</span>
+                  <span className="font-mono text-sm font-bold text-[#1f4d36]">
+                    ~{nutritionGuidance.totalCalories} kcal
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white border border-[#d2e3d7] px-3.5 py-2 text-center shadow-sm">
+                  <span className="text-[10px] font-mono uppercase text-[#838e85] block">Macros (P / C / F)</span>
+                  <span className="font-mono text-xs font-semibold text-[#19211c]">
+                    {nutritionGuidance.macros.protein} / {nutritionGuidance.macros.carbs} / {nutritionGuidance.macros.fats}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Meals Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {nutritionGuidance.meals.map((meal, mIdx) => (
+                <div
+                  key={mIdx}
+                  className="rounded-xl border border-[#d2e3d7] bg-white p-5 space-y-3 shadow-sm hover:border-[#1f4d36] transition-colors flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between border-b border-[#f4efe4] pb-2.5">
+                    <span className="font-mono text-[11px] font-bold text-[#1f4d36] uppercase tracking-wider">
+                      {meal.mealName}
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-[#ad5733] bg-[#fdf8f5] px-2.5 py-0.5 rounded-full border border-[#f5ded0]">
+                      {meal.calories} kcal · {meal.macros}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 text-xs flex-1">
+                    <p className="text-[#19211c] font-medium leading-relaxed">
+                      <span className="font-semibold text-[#576159]">Foods & Portions:</span> {meal.foods}
+                    </p>
+                    <p className="text-[#576159] text-[11px] bg-[#fbf8f2] p-3 rounded-lg border border-[#e8e1d3] leading-relaxed">
+                      <span className="font-semibold text-[#1f4d36] uppercase text-[10px] block mb-0.5 font-mono">Why this diet is helpful:</span>
+                      {meal.helpfulnessRationale}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          );
+        })()}
 
         {/* Scientific Rationale & Progression Guidelines */}
         <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-6 shadow-sm space-y-6">

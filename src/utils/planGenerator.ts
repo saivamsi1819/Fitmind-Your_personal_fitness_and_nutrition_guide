@@ -6,6 +6,7 @@ import {
   PlanVersionDiff,
   CitationItem,
   RecommendationTrace,
+  DailyNutritionGuidance,
 } from '../types';
 
 export interface PlanGenerationContext {
@@ -314,6 +315,56 @@ export function filterSafeExercises(
   return matches;
 }
 
+export function generateSessionNutrition(dayNum: number, goal: string = 'general_fitness'): DailyNutritionGuidance {
+  const isMuscle = goal === 'muscle_gain' || goal === 'strength';
+  const calories = isMuscle ? 2750 : 2250;
+  const protein = isMuscle ? '180g' : '155g';
+  const carbs = isMuscle ? '310g' : '230g';
+  const fats = isMuscle ? '85g' : '70g';
+
+  return {
+    totalCalories: calories,
+    macros: { protein, carbs, fats },
+    dailyRationale: `Optimized for Day ${dayNum} training recovery. Provides adequate exogenous amino acids for muscle protein synthesis and sustained carbohydrate oxidation to replenish muscular glycogen stores.`,
+    meals: [
+      {
+        mealName: 'Meal 1: Pre-Training Energy Breakfast',
+        foods: isMuscle
+          ? '1.5 cups rolled oats with whole milk, 1.5 scoops whey isolate, 1 banana, 2 tbsp peanut butter.'
+          : '1 cup rolled oats in almond milk, 1 scoop protein powder, 1/2 cup blueberries, 1 tbsp chia seeds.',
+        calories: isMuscle ? 650 : 480,
+        macros: isMuscle ? 'P: 45g | C: 85g | F: 18g' : 'P: 32g | C: 68g | F: 9g',
+        helpfulnessRationale: 'Provides readily available glucose to maintain blood glucose and neural drive during intense lifting sessions.'
+      },
+      {
+        mealName: 'Meal 2: Midday Recovery Lunch',
+        foods: isMuscle
+          ? '200g grilled chicken thigh or flank steak, 2 cups jasmine rice, roasted asparagus, 1 avocado.'
+          : '170g grilled chicken breast, 1.5 cups quinoa, mixed baby greens, olive oil & lemon dressing.',
+        calories: isMuscle ? 780 : 590,
+        macros: isMuscle ? 'P: 58g | C: 75g | F: 26g' : 'P: 48g | C: 55g | F: 18g',
+        helpfulnessRationale: 'Sustained-release proteins and complex starches prevent catabolic breakdown and maintain stable cognitive focus.'
+      },
+      {
+        mealName: 'Meal 3: Post-Workout Repair Dinner',
+        foods: isMuscle
+          ? '220g Atlantic salmon or lean beef sirloin, 350g roasted sweet potatoes, broccoli florets.'
+          : '190g baked cod or turkey breast, 2 medium sweet potatoes, steamed green beans.',
+        calories: isMuscle ? 850 : 640,
+        macros: isMuscle ? 'P: 62g | C: 85g | F: 28g' : 'P: 52g | C: 65g | F: 14g',
+        helpfulnessRationale: 'Post-exercise carbohydrate intake restores depleted muscle glycogen at an accelerated rate via insulin-mediated uptake.'
+      },
+      {
+        mealName: 'Meal 4: Evening Slow-Release Nightcap',
+        foods: '1 cup 2% Greek yogurt with handful of walnuts and a drizzle of honey.',
+        calories: 470,
+        macros: 'P: 28g | C: 25g | F: 16g',
+        helpfulnessRationale: 'Casein-dominant dairy protein digests slowly over 6-8 hours, providing a steady stream of amino acids for overnight muscle repair.'
+      }
+    ]
+  };
+}
+
 /**
  * Builds weekly sessions based on training frequency, level, and equipment.
  */
@@ -322,7 +373,8 @@ export function buildWeeklySessions(
   level: string,
   equipment: string[],
   injuries?: string,
-  sessionMinutes: number = 45
+  sessionMinutes: number = 45,
+  goal: string = 'general_fitness'
 ): WorkoutSession[] {
   const safeDays = Math.max(1, Math.min(6, daysPerWeek || 3));
   const sessions: WorkoutSession[] = [];
@@ -444,6 +496,7 @@ export function buildWeeklySessions(
           'Chest and doorway pectoral stretch (30s per side)',
           'Gentle kneeling hip flexor stretch with neutral pelvic tilt (30s per side)',
         ],
+        nutritionGuidance: generateSessionNutrition(i, goal),
       });
     }
   } else {
@@ -527,6 +580,7 @@ export function buildWeeklySessions(
           '3 minutes post-workout parasympathetic breathwork',
           'Targeted muscle stretching for active muscle groups',
         ],
+        nutritionGuidance: generateSessionNutrition(i, goal),
       });
     }
   }
@@ -627,7 +681,7 @@ export function generatePersonalizedPlan(context: PlanGenerationContext): Fitnes
       'Hydrate before, during, and after workouts. Avoid extreme energy drinks or unverified thermogenic supplements.',
   };
 
-  const sessions = buildWeeklySessions(days, level, equipment, profile.injuriesOrLimitations, duration);
+  const sessions = buildWeeklySessions(days, level, equipment, profile.injuriesOrLimitations, duration, goal);
 
   const goalName = goal.replace(/_/g, ' ').toUpperCase();
   const title = `${goalName} — ${level.toUpperCase()} ${days}-DAY PROGRAM`;

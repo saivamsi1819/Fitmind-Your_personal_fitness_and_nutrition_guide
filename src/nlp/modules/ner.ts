@@ -1,6 +1,32 @@
 import { EntityCategory, ExtractedEntity } from '../types';
+import { ensureCompromiseConfigured } from './compromiseSetup';
 
-// Domain-specific fitness lexicons
+interface CompromiseOffsetTerm {
+  text?: string;
+  normal?: string;
+  tags?: string[];
+  offset?: {
+    index: number;
+    start: number;
+    length: number;
+  };
+}
+
+interface CompromiseOffsetMatch {
+  text: string;
+  terms?: CompromiseOffsetTerm[];
+  offset?: {
+    index: number;
+    start: number;
+    length: number;
+  };
+  number?: {
+    num?: number;
+    unit?: string;
+  };
+}
+
+// Fitness-domain phrases (Compromise covers standard English NER; these supply clinical/fitness specialization)
 const EXERCISE_NAMES = [
   'squats', 'squat', 'back squat', 'front squat', 'goblet squat', 'bulgarian split squats', 'box squats',
   'bench press', 'incline bench press', 'dumbbell bench press', 'floor press',
@@ -53,11 +79,10 @@ const INJURY_LIMITATIONS = [
   'plantar fasciitis', 'shin splints', 'muscle tear', 'cramp', 'dizziness', 'lightheaded',
 ];
 
-const KNOWN_ORGS = new Set(['WHO', 'FAO', 'CDC', 'ACSM', 'PHE', 'ISSN', 'NSCA', 'AHA', 'FitMind']);
-const KNOWN_LOCATIONS = new Set(['France', 'Paris', 'London', 'New York', 'California', 'USA', 'UK']);
+const WEIGHT_UNITS = new Set(['kg', 'kgs', 'kilogram', 'kilograms', 'lb', 'lbs', 'pound', 'pounds', 'g', 'gram', 'grams', 'oz', 'ounce', 'ounces']);
 
 /**
- * Computes bounded Levenshtein edit distance with early abort threshold for typo-tolerant entity matching.
+ * Computes bounded Levenshtein edit distance with early exit for typo-tolerant entity matching.
  */
 function boundedLevenshtein(a: string, b: string, maxDist: number): number {
   if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
@@ -79,7 +104,7 @@ function boundedLevenshtein(a: string, b: string, maxDist: number): number {
 }
 
 /**
- * Checks whether candidate span [start, end) overlaps any already recorded entity span.
+ * Checks whether a candidate character span [start, end) overlaps any already recorded entity span.
  */
 function overlapsExisting(entities: ExtractedEntity[], start: number, end: number): boolean {
   return entities.some(
@@ -91,15 +116,39 @@ function overlapsExisting(entities: ExtractedEntity[], start: number, end: numbe
 }
 
 /**
- * Pure-TypeScript Multi-Layer Named Entity Recognition (NER) Engine.
- * Runs synchronously offline with zero external API calls and zero Python dependencies, combining:
- * 1. Contextual quantity, duration, frequency, temporal, numeric cardinal, ORG/GPE span rules.
- * 2. Longest-first custom fitness domain lexicons (exercises, equipment, muscles, nutrition, injuries).
- * 3. Bounded Levenshtein typo-tolerant recovery for domain equipment and exercises.
+ * Computes exact punctuation-free [startOffset, endOffset) bounds from a Compromise match's terms.
+ */
+function getTrimmedSpan(match: CompromiseOffsetMatch, sourceText: string): { start: number; end: number; exactText: string } | null {
+  const terms = match.terms?.filter((t) => t.offset && typeof t.offset.start === 'number');
+  if (terms && terms.length > 0) {
+    const start = terms[0].offset!.start;
+    const last = terms[terms.length - 1].offset!;
+    const end = last.start + last.length;
+    if (start >= 0 && end > start && end <= sourceText.length) {
+      return { start, end, exactText: sourceText.slice(start, end) };
+    }
+  }
+  if (match.offset && typeof match.offset.start === 'number' && match.offset.length > 0) {
+    const start = match.offset.start;
+    const cleaned = match.text.replace(/[.,!?;:]+$/, '');
+    const end = start + cleaned.length;
+    if (start >= 0 && end > start && end <= sourceText.length) {
+      return { start, end, exactText: sourceText.slice(start, end) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts Named Entities using Compromise.js as the primary general NLP recognizer
+ * (Values, Units, Durations, Dates, People, Organizations, Places, Cardinals),
+ * supplemented by non-overlapping fitness domain phrases and typo-tolerant fuzzy matching.
  */
 export function extractNamedEntities(text: string): ExtractedEntity[] {
   if (!text || !text.trim()) return [];
 
+  const nlp = ensureCompromiseConfigured();
+  const doc = nlp(text);
   const entities: ExtractedEntity[] = [];
 
   const pushIfFree = (entity: ExtractedEntity) => {
@@ -108,141 +157,139 @@ export function extractNamedEntities(text: string): ExtractedEntity[] {
     }
   };
 
-  // 1. Compound Frequencies (e.g., "4-day", "3 days a week", "5 days/week")
-  const freqRegex = /\b([1-7])\s*[- ]?(?:day|days)(?:\s+(?:a|per|\/)\s*week)?\b/gi;
-  let fMatch: RegExpExecArray | null;
-  while ((fMatch = freqRegex.exec(text)) !== null) {
-    pushIfFree({
-      text: fMatch[0],
-      category: 'frequency',
-      categoryLabel: 'Training Frequency',
-      startOffset: fMatch.index,
-      endOffset: fMatch.index + fMatch[0].length,
-      detectionMethod: 'contextual_rule_ner',
-      entityTag: 'FREQUENCY',
-      normalizedValue: `${fMatch[1]} days/week`,
-    });
+  // 1. Compromise NER: Training Frequencies (e.g., "3 days a week", "4-day")
+  const freqMatches = [
+    ...(doc.match('#Value (day|days) (a|per) week').json({ offset: true }) as CompromiseOffsetMatch[]),
+    ...(doc.match('#Value (day|days)').json({ offset: true }) as CompromiseOffsetMatch[]),
+  ];
+  for (const m of freqMatches) {
+    const span = getTrimmedSpan(m, text);
+    if (!span) continue;
+    const numTerm = m.terms?.find((t) => t.tags?.includes('Value') || /^\d+$/.test(t.normal || ''));
+    const numVal = numTerm ? parseInt(numTerm.normal || numTerm.text || '0', 10) : null;
+    if (numVal && numVal >= 1 && numVal <= 7) {
+      pushIfFree({
+        text: span.exactText,
+        category: 'frequency',
+        categoryLabel: 'Training Frequency',
+        startOffset: span.start,
+        endOffset: span.end,
+        detectionMethod: 'compromise_ner',
+        entityTag: 'FREQUENCY',
+        normalizedValue: `${numVal} days/week`,
+      });
+    }
   }
 
-  // 2. Weight & Mass Quantities (e.g., "20 kg", "140 kg", "35 lb", "200g")
-  const weightRegex = /\b(\d+(?:\.\d+)?)\s*(kg|kgs|kilograms?|lbs?|pounds?|grams?|g|oz|ounces?)\b/gi;
-  let wMatch: RegExpExecArray | null;
-  while ((wMatch = weightRegex.exec(text)) !== null) {
-    pushIfFree({
-      text: wMatch[0],
-      category: 'quantity_weight',
-      categoryLabel: 'Weight / Mass',
-      startOffset: wMatch.index,
-      endOffset: wMatch.index + wMatch[0].length,
-      detectionMethod: 'contextual_rule_ner',
-      entityTag: 'QUANTITY',
-      normalizedValue: `${parseFloat(wMatch[1])} ${wMatch[2].toLowerCase()}`,
-    });
+  // 2. Compromise NER: Weight & Mass Quantities ("#Value #Unit", e.g., "140 kg", "35 lb", "20 kg")
+  const unitMatches = doc.match('#Value #Unit').json({ offset: true }) as CompromiseOffsetMatch[];
+  for (const m of unitMatches) {
+    const span = getTrimmedSpan(m, text);
+    if (!span || !m.terms || m.terms.length < 2) continue;
+    const unitRaw = (m.terms[m.terms.length - 1].normal || m.terms[m.terms.length - 1].text || '').toLowerCase();
+    const numRaw = m.terms[0].normal || m.terms[0].text || '';
+    const numVal = parseFloat(numRaw);
+    if (WEIGHT_UNITS.has(unitRaw) && !Number.isNaN(numVal)) {
+      pushIfFree({
+        text: span.exactText,
+        category: 'quantity_weight',
+        categoryLabel: 'Weight / Mass',
+        startOffset: span.start,
+        endOffset: span.end,
+        detectionMethod: 'compromise_ner',
+        entityTag: 'QUANTITY',
+        normalizedValue: `${numVal} ${unitRaw}`,
+      });
+    }
   }
 
-  // 3. Session Durations & Temporal Spans (e.g., "45 minutes", "1 hour", "30-minute", "90 sec")
-  const durationRegex = /\b(\d+(?:\.\d+)?)\s*[- ]?(min|mins|minute|minutes|hour|hours|hr|hrs|sec|secs|seconds?)\b/gi;
-  let dMatch: RegExpExecArray | null;
-  while ((dMatch = durationRegex.exec(text)) !== null) {
-    const val = parseFloat(dMatch[1]);
-    const unit = dMatch[2].toLowerCase();
-    const mins = unit.startsWith('h') ? Math.round(val * 60) : unit.startsWith('s') ? Math.round(val / 60) : Math.round(val);
-    pushIfFree({
-      text: dMatch[0],
-      category: 'duration_time',
-      categoryLabel: 'Duration / Time',
-      startOffset: dMatch.index,
-      endOffset: dMatch.index + dMatch[0].length,
-      detectionMethod: 'contextual_rule_ner',
-      entityTag: 'TIME',
-      normalizedValue: `${mins} mins`,
-    });
+  // 3. Compromise NER: Session Durations ("#Value #Duration", e.g., "45 minutes", "1 hour")
+  const durationMatches = doc.match('#Value #Duration').json({ offset: true }) as CompromiseOffsetMatch[];
+  for (const m of durationMatches) {
+    const span = getTrimmedSpan(m, text);
+    if (!span || !m.terms || m.terms.length < 2) continue;
+    const durUnit = (m.terms[m.terms.length - 1].normal || m.terms[m.terms.length - 1].text || '').toLowerCase();
+    if (/^(sec|secs|second|seconds|min|mins|minute|minutes|hour|hours|hr|hrs)$/.test(durUnit)) {
+      const val = parseFloat(m.terms[0].normal || m.terms[0].text || '0');
+      const mins = durUnit.startsWith('h') ? Math.round(val * 60) : durUnit.startsWith('s') ? Math.round(val / 60) : Math.round(val);
+      pushIfFree({
+        text: span.exactText,
+        category: 'duration_time',
+        categoryLabel: 'Duration / Time',
+        startOffset: span.start,
+        endOffset: span.end,
+        detectionMethod: 'compromise_ner',
+        entityTag: 'TIME',
+        normalizedValue: `${mins} mins`,
+      });
+    }
   }
 
-  // 4. Temporal / Date Expressions (e.g., "10 to 12 weeks", "2 weeks", "600 calories")
-  const dateRegex = /\b(\d+(?:\s*(?:to|-)\s*\d+)?)\s*(weeks?|months?|years?)\b/gi;
-  let dtMatch: RegExpExecArray | null;
-  while ((dtMatch = dateRegex.exec(text)) !== null) {
+  // 4. Compromise NER: Temporal Ranges & Dates (e.g., "10 to 12 weeks", "2 weeks", "Monday")
+  const dateMatches = [
+    ...(doc.match('#Value to #Value (week|weeks|month|months|year|years)').json({ offset: true }) as CompromiseOffsetMatch[]),
+    ...(doc.match('#Value (week|weeks|month|months|year|years)').json({ offset: true }) as CompromiseOffsetMatch[]),
+    ...(doc.match('#Date').json({ offset: true }) as CompromiseOffsetMatch[]),
+  ];
+  for (const m of dateMatches) {
+    const span = getTrimmedSpan(m, text);
+    if (!span) continue;
     pushIfFree({
-      text: dtMatch[0],
+      text: span.exactText,
       category: 'date_temporal',
-      categoryLabel: 'Temporal / Timeline',
-      startOffset: dtMatch.index,
-      endOffset: dtMatch.index + dtMatch[0].length,
-      detectionMethod: 'contextual_rule_ner',
+      categoryLabel: 'Temporal / Date',
+      startOffset: span.start,
+      endOffset: span.end,
+      detectionMethod: 'compromise_ner',
       entityTag: 'DATE',
-      normalizedValue: dtMatch[0],
+      normalizedValue: span.exactText,
     });
   }
 
-  // 5. Organizations, Locations & Named Proper Nouns (e.g., WHO, FAO, CDC, ACSM, France)
-  const properRegex = /\b([A-Z]{2,6}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\b/g;
-  let pMatch: RegExpExecArray | null;
-  while ((pMatch = properRegex.exec(text)) !== null) {
-    const token = pMatch[0];
-    if (pMatch.index === 0 && !KNOWN_ORGS.has(token) && !KNOWN_LOCATIONS.has(token)) {
-      continue;
-    }
-    if (KNOWN_ORGS.has(token)) {
+  // 5. Compromise NER: People, Organizations & Geopolitical Places
+  const namedGroups: Array<{ matches: CompromiseOffsetMatch[]; label: string; tag: string }> = [
+    { matches: doc.people().json({ offset: true }) as CompromiseOffsetMatch[], label: 'Person', tag: 'PERSON' },
+    { matches: doc.organizations().json({ offset: true }) as CompromiseOffsetMatch[], label: 'Organization', tag: 'ORG' },
+    { matches: doc.places().json({ offset: true }) as CompromiseOffsetMatch[], label: 'Geopolitical Location', tag: 'GPE' },
+  ];
+  for (const group of namedGroups) {
+    for (const m of group.matches) {
+      const span = getTrimmedSpan(m, text);
+      if (!span) continue;
       pushIfFree({
-        text: token,
+        text: span.exactText,
         category: 'named_entity_general',
-        categoryLabel: 'Organization',
-        startOffset: pMatch.index,
-        endOffset: pMatch.index + token.length,
-        detectionMethod: 'contextual_rule_ner',
-        entityTag: 'ORG',
-        normalizedValue: token,
-      });
-    } else if (KNOWN_LOCATIONS.has(token)) {
-      pushIfFree({
-        text: token,
-        category: 'named_entity_general',
-        categoryLabel: 'Geopolitical Location',
-        startOffset: pMatch.index,
-        endOffset: pMatch.index + token.length,
-        detectionMethod: 'contextual_rule_ner',
-        entityTag: 'GPE',
-        normalizedValue: token,
+        categoryLabel: group.label,
+        startOffset: span.start,
+        endOffset: span.end,
+        detectionMethod: 'compromise_ner',
+        entityTag: group.tag,
+        normalizedValue: span.exactText,
       });
     }
   }
 
-  // 6. Numeric Cardinals (sets, reps, standalone counts not already consumed by weights/durations)
-  const cardinalRegex = /\b\d+(?:\.\d+)?\b/g;
-  let cMatch: RegExpExecArray | null;
-  while ((cMatch = cardinalRegex.exec(text)) !== null) {
-    pushIfFree({
-      text: cMatch[0],
-      category: 'cardinal_value',
-      categoryLabel: 'Numeric Cardinal',
-      startOffset: cMatch.index,
-      endOffset: cMatch.index + cMatch[0].length,
-      detectionMethod: 'contextual_rule_ner',
-      entityTag: 'CARDINAL',
-      normalizedValue: parseFloat(cMatch[0]),
-    });
-  }
-
-  // 7. Custom Fitness Domain Rules (longest-first phrase matching)
-  const findDomainMatches = (term: string, category: EntityCategory, categoryLabel: string, tag: string) => {
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(text)) !== null) {
+  // 6. Compromise NER: Remaining Numeric Values (sets, reps, calorie counts)
+  const valueMatches = doc.numbers().json({ offset: true }) as CompromiseOffsetMatch[];
+  for (const m of valueMatches) {
+    const span = getTrimmedSpan(m, text);
+    if (!span) continue;
+    const numeric = m.number?.num ?? parseFloat(span.exactText);
+    if (!Number.isNaN(numeric)) {
       pushIfFree({
-        text: match[0],
-        category,
-        categoryLabel,
-        startOffset: match.index,
-        endOffset: match.index + match[0].length,
-        detectionMethod: 'fitness_domain_rule',
-        entityTag: tag,
-        normalizedValue: match[0],
+        text: span.exactText,
+        category: 'cardinal_value',
+        categoryLabel: 'Numeric Cardinal',
+        startOffset: span.start,
+        endOffset: span.end,
+        detectionMethod: 'compromise_ner',
+        entityTag: 'CARDINAL',
+        normalizedValue: numeric,
       });
     }
-  };
+  }
 
+  // 7. Fitness Domain Phrases via Compromise .match() (longest-first so compound terms stay intact)
   const domainGroups: Array<{ items: string[]; category: EntityCategory; label: string; tag: string }> = [
     { items: INJURY_LIMITATIONS, category: 'injury_limitation', label: 'Injury / Safety Limitation', tag: 'INJURY' },
     { items: EXERCISE_NAMES, category: 'exercise_name', label: 'Exercise Movement', tag: 'EXERCISE' },
@@ -253,12 +300,26 @@ export function extractNamedEntities(text: string): ExtractedEntity[] {
 
   for (const group of domainGroups) {
     const sortedTerms = [...group.items].sort((a, b) => b.length - a.length);
-    for (const term of sortedTerms) {
-      findDomainMatches(term, group.category, group.label, group.tag);
+    for (const phrase of sortedTerms) {
+      const escapedPhrase = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`\\b${escapedPhrase}\\b`, 'gi');
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(text)) !== null) {
+        pushIfFree({
+          text: match[0],
+          category: group.category,
+          categoryLabel: group.label,
+          startOffset: match.index,
+          endOffset: match.index + match[0].length,
+          detectionMethod: 'fitness_domain_rule',
+          entityTag: group.tag,
+          normalizedValue: match[0],
+        });
+      }
     }
   }
 
-  // 8. Typo-tolerant Fuzzy Equipment & Exercise Recovery (Levenshtein edit distance = 1)
+  // 8. Typo-Tolerant Fuzzy Gazetteer Recovery (Levenshtein edit distance = 1)
   const wordRegex = /[A-Za-z]{5,}/g;
   let wTok: RegExpExecArray | null;
   while ((wTok = wordRegex.exec(text)) !== null) {
@@ -308,7 +369,7 @@ export function extractNamedEntities(text: string): ExtractedEntity[] {
 }
 
 /**
- * Extracts named entities across multiple input strings synchronously.
+ * Extracts named entities across multiple input strings synchronously via Compromise.js NER.
  */
 export function extractNamedEntitiesBatch(texts: string[]): ExtractedEntity[][] {
   return texts.map((t) => extractNamedEntities(t));

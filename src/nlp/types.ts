@@ -68,7 +68,7 @@ export interface ExtractedEntity {
   categoryLabel: string;
   startOffset: number;
   endOffset: number;
-  detectionMethod: 'contextual_rule_ner' | 'fitness_domain_rule' | 'fuzzy_gazetteer_ner';
+  detectionMethod: 'compromise_ner' | 'fitness_domain_rule' | 'fuzzy_gazetteer_ner';
   entityTag?: string;
   normalizedValue?: string | number;
 }

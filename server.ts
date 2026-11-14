@@ -46,22 +46,22 @@ app.get('/api/health', (_req: Request, res: Response) => {
     app: 'FitMind',
     version: '1.0.0-phase1',
     hasGeminiKey: Boolean(apiKey),
-    nlpEngine: 'pure-typescript-offline',
+    nlpEngine: 'compromise-typescript-offline',
     timestamp: new Date().toISOString(),
   });
 });
 
-// Local TypeScript NER status endpoint
+// Local TypeScript Compromise.js NER status endpoint
 app.get('/api/nlp/status', (_req: Request, res: Response) => {
   res.json({
     ready: true,
-    runtime: 'TypeScript (In-Memory)',
-    engine: 'FitMind Contextual + Domain NER',
+    runtime: 'TypeScript + Compromise.js (In-Memory)',
+    engine: 'FitMind Compromise.js + Domain NER',
     offline: true,
   });
 });
 
-// Pure-TypeScript NER inference endpoint (single text or batch texts, zero external API calls)
+// Compromise.js NER inference endpoint (single text or batch texts, zero external API calls)
 app.post('/api/nlp/ner', (req: Request, res: Response): void => {
   const { text, texts } = req.body ?? {};
   let inputList: string[] = [];
@@ -94,7 +94,7 @@ app.post('/api/nlp/ner', (req: Request, res: Response): void => {
 
   const results = extractNamedEntitiesBatch(inputList);
   res.json({
-    engine: 'FitMind Contextual + Domain NER (TypeScript)',
+    engine: 'FitMind Compromise.js + Domain NER (TypeScript)',
     entities: typeof text === 'string' ? results[0] || [] : undefined,
     results,
   });

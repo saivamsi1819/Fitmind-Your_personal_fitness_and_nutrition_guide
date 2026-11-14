@@ -549,7 +549,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                                   className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 mx-0.5 text-xs font-semibold ${
                                     isInjury
                                       ? 'bg-red-50 border-red-200 text-red-900'
-                                      : ent.detectionMethod === 'contextual_rule_ner'
+                                      : ent.detectionMethod === 'compromise_ner'
                                       ? 'bg-blue-50 border-blue-200 text-blue-900'
                                       : ent.detectionMethod === 'fuzzy_gazetteer_ner'
                                       ? 'bg-amber-50 border-amber-200 text-amber-900'
@@ -598,15 +598,15 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                               <td className="p-2.5">
                                 <span
                                   className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                                    ent.detectionMethod === 'contextual_rule_ner'
+                                    ent.detectionMethod === 'compromise_ner'
                                       ? 'bg-blue-50 text-blue-800 border border-blue-200'
                                       : ent.detectionMethod === 'fuzzy_gazetteer_ner'
                                       ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                       : 'bg-[#eef4f0] text-[#1f4d36] border border-[#d2e3d7]'
                                   }`}
                                 >
-                                  {ent.detectionMethod === 'contextual_rule_ner'
-                                    ? `Contextual Rule (${ent.entityTag || 'NER'})`
+                                  {ent.detectionMethod === 'compromise_ner'
+                                    ? `Compromise.js NER (${ent.entityTag || 'NER'})`
                                     : ent.detectionMethod === 'fuzzy_gazetteer_ner'
                                     ? `Fuzzy Typo Recovery → ${ent.normalizedValue}`
                                     : 'Custom Fitness Lexicon'}
@@ -623,10 +623,10 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                 <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 text-xs space-y-1.5 text-[#576159]">
                   <span className="font-bold text-[#19211c] flex items-center space-x-1.5">
                     <Info className="h-3.5 w-3.5 text-[#1f4d36]" />
-                    <span>Zero-API Local TypeScript NER Architecture:</span>
+                    <span>Compromise.js + Domain Fitness NER Architecture:</span>
                   </span>
                   <p>
-                    Contextual pattern extractors recognize quantities, durations, training frequencies, dates, cardinals, organizations, and locations (&quot;20 kg&quot;, &quot;4-day&quot;, &quot;WHO&quot;), paired with domain fitness lexicons for exercises, equipment, anatomy, nutrition, and safety red flags plus Levenshtein typo recovery — running 100% locally in TypeScript with zero API calls.
+                    Compromise.js extracts standard linguistic entities—quantities (&quot;20 kg&quot;), durations (&quot;45 minutes&quot;), training frequencies (&quot;4-day&quot;), dates, people, organizations, places, and cardinals—layered with longest-first fitness lexicons and Levenshtein typo recovery offline with zero external API calls.
                   </p>
                 </div>
               </div>
@@ -642,7 +642,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                       <span>Part-of-Speech (POS) Tagging</span>
                     </h2>
                     <p className="text-[11px] text-[#576159]">
-                      Syntactic tokenization and grammatical role assignment using Penn Treebank standards
+                      Compromise.js statistical/lexicon POS analysis mapped to Penn Treebank tags
                     </p>
                   </div>
                   <span className="text-xs text-[#576159] font-mono">

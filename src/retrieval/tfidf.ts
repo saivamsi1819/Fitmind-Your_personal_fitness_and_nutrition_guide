@@ -12,7 +12,18 @@ const RETRIEVAL_STOPWORDS = new Set([
 ]);
 
 /**
- * Tokenizes text into normalized lexical terms for TF-IDF indexing.
+ * tokenizeForTfIdf
+ * ----------------
+ * Converts raw string input into a normalized array of lexical unigrams suitable for TF-IDF vectorization.
+ * 
+ * Algorithm & Steps:
+ * 1. Converts input string to lower-case.
+ * 2. Strips all non-alphanumeric punctuation except underscores and hyphens.
+ * 3. Splits text by whitespace into individual tokens.
+ * 4. Filters out tokens with length <= 1 and common retrieval stop-words.
+ * 
+ * @param text - Raw document text or user query.
+ * @returns Array of filtered lowercase lexical terms.
  */
 export function tokenizeForTfIdf(text: string): string[] {
   return text
@@ -94,7 +105,17 @@ export class TfIdfCorpusIndex {
   }
 
   /**
-   * Builds or completely refreshes the index across all available passages.
+   * buildIndex
+   * ----------
+   * Constructs the TF-IDF vector space model across all provided document passages.
+   * 
+   * Algorithm & Steps:
+   * 1. Tokenizes each passage and calculates term frequencies (TF).
+   * 2. Computes Document Frequencies (DF) for every unique term across the corpus.
+   * 3. Computes smooth Inverse Document Frequency (IDF): ln((1 + N) / (1 + df)) + 1.
+   * 4. Computes sublinear TF-IDF weighted vectors (TF * IDF) and Euclidean L2 norms for all passages.
+   * 
+   * @param passages - Array of parsed passage items from reference documents.
    */
   public buildIndex(passages: PassageItem[]): void {
     this.vocabulary.clear();
@@ -168,7 +189,22 @@ export class TfIdfCorpusIndex {
   }
 
   /**
-   * Retrieves and ranks passages against a user question using cosine similarity.
+   * query
+   * -----
+   * Computes cosine similarity between a user question and indexed passage vectors to retrieve top-K relevant citations.
+   * 
+   * Algorithm & Steps:
+   * 1. Tokenizes and vectorizes the query string using corpus IDF weights.
+   * 2. Computes Euclidean L2 query norm.
+   * 3. Calculates dot-product cosine similarity against every stored passage vector: dot(Q, P) / (||Q|| * ||P||).
+   * 4. Ranks candidate passages in descending order of similarity score.
+   * 5. Filters results against the relevance threshold and returns structured RetrievalResult.
+   * 
+   * @param queryString - User question string.
+   * @param topK - Maximum number of passages to return (default: 4).
+   * @param relevanceThreshold - Minimum similarity score required to qualify as relevant (default: 0.12).
+   * @param filterDocId - Optional document ID to restrict search scope.
+   * @returns Structured RetrievalResult containing ranked passages and matching scores.
    */
   public query(
     queryString: string,

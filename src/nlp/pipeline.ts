@@ -6,10 +6,21 @@ import { intentClassifier } from './modules/intentClassifier';
 import { extractStructuredSlots } from './modules/slotExtractor';
 
 /**
- * Unified deterministic NLP pipeline.
- * Runs identically for:
- * 1. The interactive NLP Laboratory
- * 2. Real-time incoming FitMind chat messages
+ * analyzeText
+ * -----------
+ * Executes the unified deterministic Natural Language Processing pipeline on any input text.
+ * 
+ * Algorithm & Workflow:
+ * 1. Measures high-precision execution latency using performance.now().
+ * 2. Preprocesses text (normalization, punctuation stripping, stop-word filtration).
+ * 3. Performs Part-of-Speech (POS) tagging to categorize words.
+ * 4. Extracts Named Entities (NER) for fitness equipment, exercises, and injuries.
+ * 5. Predicts intent category using Multinomial Naive Bayes and TF-IDF features.
+ * 6. Extracts structured slots (frequency, duration, weight, dietary preferences).
+ * 
+ * @param text - Raw natural language string from the user.
+ * @param profile - Optional user fitness profile for context-aware slot filling.
+ * @returns Comprehensive NlpAnalysisResult containing tokens, POS tags, entities, intent, slots, and latency.
  */
 export function analyzeText(text: string, profile?: FitnessProfile): NlpAnalysisResult {
   const startTime = performance.now();

@@ -10,8 +10,8 @@ import { extractStructuredSlots } from './modules/slotExtractor';
  * -----------
  * Executes the unified pure-TypeScript Natural Language Processing pipeline synchronously offline:
  * 1. Text preprocessing & negation-preserving tokenization.
- * 2. Part-of-Speech (POS) tagging.
- * 3. Multi-layer Contextual & Fitness Domain Named Entity Recognition (NER).
+ * 2. Part-of-Speech (POS) tagging via Compromise.js.
+ * 3. Named Entity Recognition (NER) via Compromise.js + Fitness Domain Lexicons.
  * 4. TF-IDF + Multinomial Naive Bayes intent classification.
  * 5. Structured slot extraction with provenance tracking.
  */
@@ -21,10 +21,10 @@ export function analyzeText(text: string, profile?: FitnessProfile): NlpAnalysis
   // 1. Preprocessing & Normalization
   const preprocessing = preprocessText(text);
 
-  // 2. Part of Speech Tagging
+  // 2. Part of Speech Tagging (Compromise.js)
   const pos = tagPartsOfSpeech(preprocessing.normalizedText || text);
 
-  // 3. Contextual & Fitness Domain Named Entity Recognition
+  // 3. Named Entity Recognition (Compromise.js + Fitness Lexicon Rules)
   const entities = extractNamedEntities(text);
 
   // 4. Intent Classification (TF-IDF + Multinomial Naive Bayes)

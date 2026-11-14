@@ -40,7 +40,7 @@ export function extractStructuredSlots(
   for (const entity of entities) {
     if (entity.category === 'equipment') {
       equipmentSet.add((entity.normalizedValue ? String(entity.normalizedValue) : entity.text).toLowerCase());
-      provenance.equipment = entity.detectionMethod === 'contextual_rule_ner' ? 'ner_standard' : 'ner_fitness_rule';
+      provenance.equipment = entity.detectionMethod === 'compromise_ner' ? 'ner_standard' : 'ner_fitness_rule';
     } else if (entity.category === 'exercise_name') {
       exerciseSet.add((entity.normalizedValue ? String(entity.normalizedValue) : entity.text).toLowerCase());
       provenance.exercises = 'ner_fitness_rule';

@@ -1,0 +1,20 @@
+1. Direct keyword queries
+These contain words and phrases that appear directly in the document.
+1. What are the recommended weekly physical activity guidelines for adults?
+2. What are the benefits of physical activity for employees?
+3. What are the common barriers to physical activity in the workplace?
+4. What are the key guidelines for safe physical activity?
+5. What are active announcements?
+6. What are chair exercises and stretches?
+7. What are group energizer activities?
+8. What are the different categories of workplace physical activity breaks?
+
+
+2. Semantic queries
+These express concepts from the document using different wording. They are particularly useful for testing embeddings.
+9. How can employees incorporate exercise into their daily working hours without disrupting their jobs?
+10. What can companies do to encourage workers who spend most of their day sitting to become more active?
+11. What exercises can people perform when they have very little space in a meeting room?
+12. How can physical activity be introduced into a meeting without interrupting its schedule?
+13. What precautions should beginners take before starting workplace exercise routines?
+14. What are some ways to make exercise sessions more enjoyable and engaging for groups of employees?

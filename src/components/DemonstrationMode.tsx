@@ -234,6 +234,9 @@ export const DemonstrationMode: React.FC<DemonstrationModeProps> = ({
 
   const selectedScenario = DEMO_SCENARIOS.find((s) => s.id === selectedScenarioId) || DEMO_SCENARIOS[0];
 
+  /**
+   * Runs one defense scenario synchronously through the NLP pipeline, TF-IDF retrieval, and trace builder.
+   */
   const runScenario = (scenario: DemoScenario) => {
     setIsRunning(true);
     const start = performance.now();

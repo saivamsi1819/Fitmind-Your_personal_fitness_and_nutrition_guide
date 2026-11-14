@@ -1,6 +1,6 @@
 # FitMind Capstone Project — Technical Workflow, Tech Stack & NLP Deep-Dive Manual
 
-This document provides a comprehensive technical walkthrough of the FitMind architecture, step-by-step subpage workflows, detailed NLP algorithms, and essential capstone defense talking points for your institute professor.
+This document explains the FitMind technology stack, step-by-step workflows across every tab in the web application, and exact code details for our **100% pure-TypeScript, zero-API-call NLP pipeline**.
 
 ---
 
@@ -8,116 +8,103 @@ This document provides a comprehensive technical walkthrough of the FitMind arch
 
 | Technology / Library | Role & Purpose | Why We Chose It |
 | :--- | :--- | :--- |
-| **React 18 & TypeScript** | Frontend UI components and type-safe state management. | Ensures robust component modularity, strict type safety, and maintainable code for complex capstone features. |
-| **Vite** | Lightning-fast frontend build tool and development server. | Instant Hot Module Replacement (HMR) and optimized production bundling. |
-| **Tailwind CSS** | Utility-first CSS styling framework. | Enables a sophisticated warm editorial aesthetic (sage green & warm cream palette) with zero layout clutter. |
-| **Node.js & Express** | Backend server runtime and middleware proxy (`/server.ts`). | Secures API keys on the server side, handles request validation, and orchestrates model cascades. |
-| **Google GenAI SDK (`@google/genai`)** | Generative AI integration (`gemini-3.5-flash-lite`, etc.). | Provides modern, high-speed LLM inference with system instructions and grounding support. |
-| **TF-IDF & Cosine Similarity** | Keyword-based information retrieval in RAG. | Offers robust, deterministic lexical matching without requiring heavy cloud vector databases. |
-| **Dense Vector Embeddings** | Semantic similarity search (`all-MiniLM-L6-v2`). | Enables semantic conceptual matching between user queries and fitness library documents. |
+| **React 19 & TypeScript** | Frontend UI components, hooks, and strict NLP/domain typing. | Keeps the entire UI, NLP pipeline, retrieval engine, and backend strongly typed in one language with zero serialization bugs. |
+| **Vite 8 & Tailwind CSS 4** | Fast development bundler and utility-first CSS framework. | Sub-second rebuilds and consistent editorial styling without scattered CSS files. |
+| **Node.js & Express (`/server.ts`)** | Backend server listening on port `3000`. | Serves offline `/api/nlp/ner` & `/api/nlp/status` endpoints, enforces medical safety gates, and proxies `/api/chat` to protect `GEMINI_API_KEY`. |
+| **Pure-TypeScript Offline NLP Pipeline (`/src/nlp/`)** | Contraction-preserving tokenization, Penn Treebank POS tagging, **3-Layer Named Entity Recognition**, Naive Bayes Intent Classifier, and Slot Extraction. | Replaces external black-box Compromise.js and avoids brittle subprocesses: executes deterministically in `< 1 ms` with **zero external API calls** and works 100% offline. |
+| **TF-IDF + `pdfjs-dist` + `@huggingface/transformers`** | Client-side PDF parsing, overlapping passage chunking, TF-IDF cosine ranking, and local MiniLM dense embeddings. | Grounds workout answers in user-uploaded scientific PDFs with exact `[1]` citations without any cloud vector database. |
+| **Google GenAI SDK (`@google/genai`)** | Conversational fitness coach response synthesis on `POST /api/chat`. | Generates adaptive prose & workout updates *after* local NLP slots, safety rules, and evidence passages have already been computed deterministically. |
 
 ---
 
-## 2. Step-by-Step Subpage Workflow
+## 2. Step-by-Step Subpage Workflow (What Happens Under the Hood)
 
-When a user navigates through the application tabs, here is exactly what happens behind the scenes:
+### Tab 1: Overview & Chat (`ChatArea.tsx` -> `App.tsx` -> `pipeline.ts` -> `server.ts`)
+1. **User Interaction**: The user submits a prompt such as *"Build a 4-day hypertrophy program with 20 kg dumbbells"*.
+2. **Synchronous Local NLP Execution (Zero API Calls)**:
+   - `App.tsx` runs `analyzeText(text, profile)` from `/src/nlp/pipeline.ts`.
+   - `preprocessing.ts` expands contractions and splits sentences via `Intl.Segmenter` while flagging prohibitive negations.
+   - `posTagger.ts` assigns Penn Treebank syntactic tags (`CD`, `JJ`, `NN`, `NNS`, `VB`).
+   - `ner.ts` extracts contextual entities (`4-day` -> `FREQUENCY`, `20 kg` -> `QUANTITY`) and fitness entities (`dumbbells` -> `EQUIPMENT`) with character offsets.
+   - `intentClassifier.ts` computes TF-IDF + Naive Bayes posterior probabilities across 12 classes -> `muscle_gain` / `workout_plan`.
+   - `slotExtractor.ts` builds the grounded constraint JSON (`frequency_per_week: 4`, `weight_quantity: 20`, `weight_unit: 'kg'`, `equipment: ['dumbbells']`) with full provenance.
+3. **In-Browser RAG Evidence Search**: `indexStore.ts` searches indexed guidelines using TF-IDF cosine similarity (threshold `0.12`).
+4. **Secure Server-Side Coach Request**: `App.tsx` sends `{ messages, userProfile, nlpSlots, retrievedPassages }` to `POST /api/chat`. `/server.ts` scans for medical red flags first, then streams/cascades across Gemini Flash models using server-side credentials.
+5. **UI Update**: `ChatArea.tsx` renders the coach response, clickable citations, and an expandable **NLP Breakdown** card showing the exact intent confidence, entities, and slots used.
 
-### Tab 1: Overview & Chat (`ChatArea.tsx` & `server.ts`)
-1. **User Interaction**: User types a prompt (e.g., *"Build me a 3-day dumbbell workout for muscle gain"*).
-2. **Background Processing**:
-   - Client runs local NLP feature extraction (`analyzeText` in `/src/nlp/pipeline.ts`) to determine intent and extract slots.
-   - Client queries the local document library (`documentLibrary.query`) using TF-IDF or Dense Embeddings to retrieve relevant reference passages.
-3. **API Call**: POST request sent to `/api/chat` with `{ messages, profile, nlp, retrievedPassages, retrievalMethod }`.
-4. **Backend Processing**:
-   - Server checks for acute medical emergency keywords (deterministic safety check).
-   - Server constructs a rich system prompt combining professional coaching instructions, active user profile constraints, NLP analysis, and RAG document evidence.
-   - Server executes the resilient model cascade (`gemini-3.5-flash-lite`) and extracts any hidden JSON workout synchronization blocks (`<!--FITMIND_PLAN_JSON ... -->`).
-5. **UI Rendering**: Assistant response is rendered with markdown formatting, clickable citations `[1]`, and automatic synchronization into the Workout Plan tab.
+### Tab 2: My Workout Plan (`PlanManager.tsx` & `/src/utils/planGenerator.ts`)
+1. **User Interaction**: User inspects weekly workouts, exercises, or edits equipment/injuries in Profile.
+2. **Background Processing**: `planGenerator.ts` adapts weekly split exercises using extracted constraints (e.g., substituting spine-loaded movements when lumbar disc herniation is present), computes Daily Nutrition macro targets, and tracks plan version diffs inside `sessionStorage`.
 
-### Tab 2: Workout Plan (`PlanManager.tsx` & `planGenerator.ts`)
-1. **User Interaction**: User switches to the "Workout Plan" tab to view their personalized weekly routine.
-2. **Background Processing**:
-   - `PlanManager` reads `currentPlan` from state or session storage. If none exists, it generates a personalized plan via `generatePersonalizedPlan()`.
-   - For each session day, it renders exercise cards containing proper-form buttons, volume, rest intervals, and technique cues.
-   - It also dynamically computes and renders the **Daily Nutrition & Meal Breakdown** card (Breakfast, Lunch, Dinner, Snack, Calories, Macros, and helpfulness rationale).
-3. **User Action (Feedback loop)**: User clicks "Too heavy / challenging" or "Adjust schedule".
-4. **Background Processing**: `adjustPlanWithFeedback()` recalculates volumes, set counts, and regressions, producing a version diff (`v1 → v2`).
+### Tab 3: NLP Lab (`NlpLabView.tsx` & `/src/nlp/`)
+1. **User Interaction**: User types custom text, clicks a quick preset, or switches to **6. Benchmarks & Confusion Matrix**.
+2. **Background Processing (100% Synchronous Offline)**:
+   - Calls `analyzeText(inputText, profile)` immediately on click/Enter—no network latency, no external API calls, and no external setup errors.
+   - Renders 6 interactive diagnostic views:
+     1. **Preprocessing & Negation Preservation** (original vs. expanded tokens + safety flags)
+     2. **Penn Treebank POS Tags** (`VB`, `NN`, `NNS`, `CD`, `JJ`, `RB`)
+     3. **Named Entities (NER)** (inline highlighted spans badged by `Contextual Rule`, `Custom Fitness Lexicon`, and `Fuzzy Typo Recovery`)
+     4. **Intent Classification** (all 12 posterior probabilities + decision margin)
+     5. **Structured Slot JSON & Provenance** (showing exact field sources and `null` for missing slots)
+     6. **Evaluations & Confusion Matrix** (`runEvaluation()` over 24 held-out prompts + `runLinguisticBenchmark()` over 10 extraction challenges).
 
-### Tab 3: Visual Guide (`VisualGuideView.tsx` & `visualCatalog.ts`)
-1. **User Interaction**: User clicks on an equipment name (e.g., *Dumbbells*) or an exercise proper-form button.
-2. **Background Processing**:
-   - The app navigates to the Visual Guide tab and filters the visual catalog (17 anatomical exercise diagrams and 7 equipment reference items stored in `/public/assets/aistudio/...`).
-   - Clicking an item opens a high-resolution lightbox inspection modal with muscle highlight badges and equipment usage guides.
+### Tab 4: Visual Guide (`VisualGuideView.tsx` & `/src/utils/visualCatalog.ts`)
+1. **User Interaction**: Filters or searches exercises/equipment cards.
+2. **Background Processing**: Resolves anatomical tags and exercise mechanics from `visualCatalog.ts` directly in browser memory.
 
-### Tab 4: NLP Lab (`NlpLabView.tsx`)
-1. **User Interaction**: User opens the NLP Inspection Lab to evaluate linguistic features of the latest message.
-2. **Background Processing**:
-   - Executes the complete NLP pipeline in real-time: Tokenization & Preprocessing, Part-of-Speech Tagging, Named Entity Recognition (NER), Intent Classification with confidence scores, and Slot Extraction.
-   - Displays a clean diagnostic breakdown proving how natural language is parsed into structured parameters.
+### Tab 5: Fitness Library (`FitnessLibraryView.tsx` & `/src/retrieval/`)
+1. **User Interaction**: Uploads a `.pdf`, `.txt`, or `.md` document.
+2. **Background Processing**: `security.ts` validates filename/size (`<= 10MB`), `extractor.ts` extracts text page-by-page using `pdfjs-dist` inside the browser, `chunker.ts` slices overlapping 150–250 word passages, and `indexStore.ts` builds the searchable TF-IDF + MiniLM index.
 
-### Tab 5: Library (`FitnessLibraryView.tsx` & `retrieval/`)
-1. **User Interaction**: User views pre-indexed PDFs or uploads new reference documents.
-2. **Background Processing**:
-   - Chunker splits documents into overlapping text passages.
-   - TF-IDF and Dense vector indexes are updated in real-time.
+### Tab 6 & 7: Demo Mode (`DemonstrationMode.tsx`) & Test Suite (`Phase4TestSuite.tsx`)
+1. **User Interaction**: Runs the 8 capstone defense scenarios or executes the 10-case automated verification suite.
+2. **Background Processing**: Invokes `analyzeText`, TF-IDF search, and `runSecurityAuditSuite()` synchronously to demonstrate live pass/fail proof directly to your professor.
 
 ---
 
-## 3. Deep Dive into NLP Technologies Used
+## 3. Deep Dive: Offline Pure-TypeScript NLP Modules & Key Code Lines
 
-### A. Intent Classification
-* **Where Used**: `/src/nlp/modules/intentClassifier.ts`
-* **How It Works**: Uses regex pattern dictionaries for each fitness domain (`workout_plan`, `exercise_form`, `nutrition_diet`, etc.). It scans the preprocessed token stream, counts pattern matches, and computes a normalized confidence score.
-* **Why Important**: Routes user queries to specialized coaching handlers and prevents out-of-domain abuse.
-* **Main Lines of Code**:
+### 1. Multi-Layer Pure-TypeScript NER (`/src/nlp/modules/ner.ts`)
+* **How It Works**:
+  1. **Layer 1 (`contextual_rule_ner`)**: Pattern extractors capture compound training frequencies (`4-day`, `3 days a week` -> `FREQUENCY`), metric/imperial weights (`20 kg`, `35 lb` -> `QUANTITY`), session durations normalized to integer minutes (`1 hour` -> `60 mins` / `TIME`), timelines (`10 to 12 weeks` -> `DATE`), organizations & locations (`WHO`, `ACSM`, `France` -> `ORG` / `GPE`), and standalone numeric values (`CARDINAL`).
+  2. **Layer 2 (`fitness_domain_rule`)**: Sorts every domain lexicon (`INJURY_LIMITATIONS`, `EXERCISE_NAMES`, `EQUIPMENT_ITEMS`, `MUSCLE_GROUPS`, `FOOD_NUTRITION_ITEMS`) descending by character length so compound concepts (`lumbar disc herniation`, `chest-supported dumbbell rows`) match before sub-words.
+  3. **Layer 3 (`fuzzy_gazetteer_ner`)**: Runs bounded Levenshtein distance (`<= 1`) against single-word domain equipment and exercise lexicons so misspellings like `"dumbbels"` still populate structured workout slots cleanly.
+* **Key Lines of Code**:
   ```ts
-  export function classifyIntent(text: string) {
-    const lower = text.toLowerCase();
-    let bestMatch = 'other_or_unknown';
-    let highestScore = 0.15;
-    for (const [intentKey, patterns] of Object.entries(INTENT_PATTERNS)) {
-      let matches = patterns.filter(p => p.test(lower)).length;
-      let score = Math.min(0.98, 0.35 + matches * 0.25);
-      if (matches > 0 && score > highestScore) {
-        highestScore = score;
-        bestMatch = intentKey;
-      }
+  // Layer 1: Weight quantity extraction preserving exact character spans
+  const weightRegex = /\b(\d+(?:\.\d+)?)\s*(kg|kgs|kilograms?|lbs?|pounds?|grams?|g|oz|ounces?)\b/gi;
+  // Layer 2: Longest-first matching ensures multi-word injuries win over single words
+  const sortedTerms = [...group.items].sort((a, b) => b.length - a.length);
+  // Layer 3: Typo recovery within edit distance = 1
+  if (!eq.includes(' ') && eq.length >= 5 && boundedLevenshtein(cleanWord, eq, 1) === 1) { ... }
+  ```
+
+### 2. Slot Extraction With Provenance (`/src/nlp/modules/slotExtractor.ts`)
+* **Why It Matters**: Large Language Models often invent missing user facts (`4 days` or `barbell` when the user didn't mention them). FitMind forces every coaching response to respect deterministic extracted slots (`null` stays `null`).
+* **Key Lines of Code**:
+  ```ts
+  // Normalizes both contextual frequencies ("4-day") and profile defaults with full source tracking
+  const freqEntity = nerEntities.find((e) => e.category === 'frequency');
+  if (freqEntity) {
+    const numMatch = String(freqEntity.normalizedValue).match(/(\d+)\s*[- ]?days?/i);
+    if (numMatch) {
+      frequencyPerWeek = parseInt(numMatch[1], 10);
+      provenance.frequency_per_week = freqEntity.detectionMethod === 'contextual_rule_ner' ? 'ner_standard' : 'ner_fitness_rule';
     }
-    return { intent: bestMatch, confidence: highestScore };
   }
   ```
 
-### B. Named Entity Recognition (NER) & Slot Extraction
-* **Where Used**: `/src/nlp/modules/slotExtractor.ts`
-* **How It Works**: Employs deterministic regex entity extractors to isolate equipment entities (*Dumbbells*, *Resistance Bands*), training frequencies (*3 days/week*), and injury limitations (*lower back*, *knee*).
-* **Why Important**: Populates user profile slots automatically without requiring manual form inputs.
-* **Main Lines of Code**:
-  ```ts
-  export function extractSlots(text: string): NlpStructuredSlots {
-    const lower = text.toLowerCase();
-    const equipment: string[] = [];
-    const EQUIPMENT_DICTIONARY = ['dumbbells', 'barbell', 'resistance bands', 'kettlebell', 'pull-up bar'];
-    EQUIPMENT_DICTIONARY.forEach(eq => {
-      if (lower.includes(eq)) equipment.push(eq);
-    });
-    const daysMatch = lower.match(/(\d)\s*(?:days?|times?)\s*(?:per|\/)\s*week/i);
-    const frequency = daysMatch ? parseInt(daysMatch[1], 10) : undefined;
-    return { equipment, frequency_per_week: frequency };
-  }
-  ```
-
-### C. Hybrid RAG (TF-IDF + Dense Embeddings)
-* **Where Used**: `/src/retrieval/tfidf.ts` & `denseEmbeddings.ts`
-* **How It Works**: Computes term frequency inverse document frequency cosine similarity for lexical search, and vector dot-products over normalized dense sentence embeddings for semantic retrieval.
-* **Why Important**: Grounding LLM responses in verifiable document citations eliminates hallucinations and satisfies academic grading rigor.
+### 3. TF-IDF Retrieval & Anti-Hallucination Threshold (`/src/retrieval/tfidf.ts`)
+* **How It Works**: Computes sublinear TF (`1 + ln(freq)`) * smoothed IDF (`ln((1 + N) / (1 + DF)) + 1`), then ranks chunks by L2-normalized cosine similarity.
+* **Why Threshold `0.12` Is Critical**: If a user asks about an unsupported topic absent from their uploaded PDFs, all cosine similarity scores fall below `0.12`, triggering an honest evidence gap response rather than fabricated page numbers.
 
 ---
 
 ## 4. Key Capstone Defense Talking Points for Your Professor
 
-1. **"Why did you build a hybrid NLP pipeline instead of relying solely on the LLM?"**
-   * *Answer*: "By performing deterministic intent classification, NER slot extraction, and TF-IDF/Dense RAG retrieval on the client and server before invoking the LLM, we achieve interpretable, explainable AI decisions, ensure strict medical safety guardrails, and provide verifiable document citations."
-2. **"How does the RAG system prevent hallucinations?"**
-   * *Answer*: "Retrieved document chunks are injected into the system prompt with explicit instructions to cite passage indices `[1], [2]`. If a query lacks relevant evidence, the model is instructed to state that the library does not contain the answer."
-3. **"How do you handle safety boundaries?"**
-   * *Answer*: "We implement a dual-layer defense: deterministic regex detection for acute medical red flags (chest pain, dizziness) that immediately short-circuits with emergency protocols, combined with system instruction boundaries prohibiting extreme caloric restriction or universal starting weights."
+1. **"What are you using for Named Entity Recognition in the NLP Lab, and does it call any external APIs?"**
+   * *Answer*: "We replaced Compromise.js with our own **100% pure-TypeScript Multi-Layer Named Entity Recognizer** (`/src/nlp/modules/ner.ts`). It executes completely offline in under a millisecond with **zero external API calls**, combining contextual pattern rules (`FREQUENCY`, `QUANTITY`, `TIME`, `DATE`, `ORG`, `GPE`, `CARDINAL`), longest-first fitness domain lexicons (`INJURY`, `EXERCISE`, `EQUIPMENT`, `ANATOMY`, `NUTRITION`), and bounded Levenshtein typo recovery."
+2. **"How do you prevent false positives when users type negative constraints like 'no squats' or 'I cannot lift weights'?"**
+   * *Answer*: "Our preprocessor expands contractions (`can't` -> `cannot`) and retains negation tokens rather than stripping them as stopwords, and our Naive Bayes classifier prefixes subsequent tokens in that clause with `neg_` so negative safety phrases stay clearly distinguished from affirmative goals."
+3. **"Why is the Gemini API still in `server.ts`, and how is it kept separate from NLP?"**
+   * *Answer*: "All linguistic analysis—Tokenization, POS tagging, NER, Intent Classification, Slot Extraction, and TF-IDF Retrieval—runs 100% deterministically in TypeScript without Gemini. Only the final conversational coaching synthesis in `/api/chat` calls Gemini on the server side, strictly grounded by our already-extracted NLP slots and retrieved PDF citations."

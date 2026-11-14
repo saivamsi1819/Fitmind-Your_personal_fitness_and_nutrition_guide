@@ -1,4 +1,3 @@
-import nlp from 'compromise';
 import { PreprocessingResult, TokenInfo } from '../types';
 
 // Critical words that must be preserved for safe reasoning
@@ -45,6 +44,32 @@ const CONTRACTION_MAP: Record<string, string> = {
 };
 
 /**
+ * Splits normalized English text into sentence boundaries without external NLP packages.
+ */
+function segmentSentences(text: string): string[] {
+  const intlSegmenter = (Intl as unknown as {
+    Segmenter?: new (
+      locale: string,
+      opts: { granularity: 'sentence' }
+    ) => { segment: (input: string) => Iterable<{ segment: string }> };
+  }).Segmenter;
+
+  if (typeof intlSegmenter === 'function') {
+    const segmenter = new intlSegmenter('en', { granularity: 'sentence' });
+    const segments = Array.from(segmenter.segment(text))
+      .map((s) => s.segment.trim())
+      .filter(Boolean);
+    if (segments.length > 0) return segments;
+  }
+
+  const fallback = text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return fallback.length > 0 ? fallback : [text];
+}
+
+/**
  * Preprocesses and normalizes text while preserving negation,
  * quantities, measurement units, and safety terms.
  */
@@ -69,19 +94,14 @@ export function preprocessText(rawInput: string): PreprocessingResult {
     expanded = expanded.replace(regex, replacement);
   }
 
-  // 2. Sentence segmentation using compromise
-  const doc = nlp(expanded);
-  const sentenceDocs = doc.sentences().json();
-  const sentences: string[] = sentenceDocs.length > 0
-    ? sentenceDocs.map((s: { text: string }) => s.text.trim())
-    : [expanded];
-
-  // 3. Normalization: lowercase, trim whitespace, normalize spaces
-  // Keep punctuation attached as metadata rather than discarding
+  // 2. Normalize whitespace while retaining punctuation metadata
   const normalizedText = expanded
     .replace(/[\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  // 3. Deterministic sentence segmentation
+  const sentences = segmentSentences(normalizedText);
 
   // 4. Tokenization with metadata
   const rawWords = normalizedText.split(' ');
@@ -111,7 +131,11 @@ export function preprocessText(rawInput: string): PreprocessingResult {
       hasPunctuation: Boolean(punctuationChar),
       punctuationChar,
       isNegationTerm: isNegation,
-      isSentenceStart: i === 0 || rawWords[i - 1]?.endsWith('.') || rawWords[i - 1]?.endsWith('!') || rawWords[i - 1]?.endsWith('?'),
+      isSentenceStart:
+        i === 0 ||
+        rawWords[i - 1]?.endsWith('.') ||
+        rawWords[i - 1]?.endsWith('!') ||
+        rawWords[i - 1]?.endsWith('?'),
     });
   }
 

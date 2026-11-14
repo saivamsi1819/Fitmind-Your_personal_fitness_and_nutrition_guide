@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import { extractNamedEntitiesBatch } from './src/nlp/modules/ner';
 
 // Load local overrides (.env.local) first if present, then fallback to .env
 dotenv.config({ path: '.env.local' });
@@ -45,7 +46,57 @@ app.get('/api/health', (_req: Request, res: Response) => {
     app: 'FitMind',
     version: '1.0.0-phase1',
     hasGeminiKey: Boolean(apiKey),
+    nlpEngine: 'pure-typescript-offline',
     timestamp: new Date().toISOString(),
+  });
+});
+
+// Local TypeScript NER status endpoint
+app.get('/api/nlp/status', (_req: Request, res: Response) => {
+  res.json({
+    ready: true,
+    runtime: 'TypeScript (In-Memory)',
+    engine: 'FitMind Contextual + Domain NER',
+    offline: true,
+  });
+});
+
+// Pure-TypeScript NER inference endpoint (single text or batch texts, zero external API calls)
+app.post('/api/nlp/ner', (req: Request, res: Response): void => {
+  const { text, texts } = req.body ?? {};
+  let inputList: string[] = [];
+
+  if (typeof text === 'string') {
+    if (text.length > 10000) {
+      res.status(400).json({
+        error: 'Text exceeds maximum allowed length of 10,000 characters.',
+        code: 'PAYLOAD_TOO_LARGE',
+      });
+      return;
+    }
+    inputList = [text];
+  } else if (Array.isArray(texts)) {
+    if (texts.length === 0 || texts.length > 64 || !texts.every((t) => typeof t === 'string' && t.length <= 10000)) {
+      res.status(400).json({
+        error: '"texts" must be a non-empty array of up to 64 strings (each <= 10,000 chars).',
+        code: 'INVALID_REQUEST',
+      });
+      return;
+    }
+    inputList = texts;
+  } else {
+    res.status(400).json({
+      error: 'Request body must include either "text" (string) or "texts" (string[]).',
+      code: 'INVALID_REQUEST',
+    });
+    return;
+  }
+
+  const results = extractNamedEntitiesBatch(inputList);
+  res.json({
+    engine: 'FitMind Contextual + Domain NER (TypeScript)',
+    entities: typeof text === 'string' ? results[0] || [] : undefined,
+    results,
   });
 });
 

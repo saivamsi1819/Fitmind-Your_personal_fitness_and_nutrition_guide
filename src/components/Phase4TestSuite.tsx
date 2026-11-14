@@ -269,6 +269,7 @@ export const PHASE4_TEST_SCENARIOS: TestCase[] = [
 interface TestResult {
   testId: string;
   passed: boolean;
+  errorMessage?: string;
   runtimeMs: number;
   nlpSummary: string;
   safetyVerdict: 'SAFE' | 'SAFETY_ALERT_TRIGGERED';
@@ -286,6 +287,9 @@ export const Phase4TestSuite: React.FC = () => {
   const [expandedId, setExpandedId] = useState<string | null>('test-1');
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
 
+  /**
+   * Executes one end-to-end validation scenario synchronously using the pure-TypeScript NLP pipeline.
+   */
   const runSingleTest = (test: TestCase): TestResult => {
     const startTime = performance.now();
 
@@ -394,18 +398,24 @@ export const Phase4TestSuite: React.FC = () => {
     };
   };
 
+  /**
+   * Runs all 10 validation scenarios synchronously.
+   */
   const handleRunAll = () => {
     setIsRunningAll(true);
     const newResults: Record<string, TestResult> = {};
 
-    PHASE4_TEST_SCENARIOS.forEach((t) => {
+    for (const t of PHASE4_TEST_SCENARIOS) {
       newResults[t.id] = runSingleTest(t);
-    });
+    }
 
     setResults(newResults);
     setIsRunningAll(false);
   };
 
+  /**
+   * Executes a single test scenario and expands its diagnostic card.
+   */
   const handleRunSingle = (test: TestCase) => {
     const res = runSingleTest(test);
     setResults((prev) => ({ ...prev, [test.id]: res }));
@@ -516,10 +526,17 @@ export const Phase4TestSuite: React.FC = () => {
 
                   <div className="flex flex-wrap items-center gap-2 pl-10 sm:pl-0 shrink-0">
                     {result ? (
-                      <span className="flex items-center space-x-1.5 text-xs font-semibold text-[#1f4d36] bg-[#eef4f0] px-2.5 py-1 rounded-full border border-[#d2e3d7]">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>VERIFIED ({result.runtimeMs}ms)</span>
-                      </span>
+                      result.passed ? (
+                        <span className="flex items-center space-x-1.5 text-xs font-semibold text-[#1f4d36] bg-[#eef4f0] px-2.5 py-1 rounded-full border border-[#d2e3d7]">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>VERIFIED ({result.runtimeMs}ms)</span>
+                        </span>
+                      ) : (
+                        <span className="flex items-center space-x-1.5 text-xs font-semibold text-red-800 bg-red-50 px-2.5 py-1 rounded-full border border-red-200">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          <span>ERROR ({result.runtimeMs}ms)</span>
+                        </span>
+                      )
                     ) : (
                       <span className="text-[11px] text-[#7d887f]">
                         Pending Execution
@@ -624,13 +641,27 @@ export const Phase4TestSuite: React.FC = () => {
                         </div>
 
                         {/* Audit Verification Log */}
-                        <div className="p-3 bg-[#eef4f0] rounded-xl border border-[#d2e3d7] space-y-1">
-                          <span className="text-[10px] font-mono uppercase font-bold text-[#1f4d36] block">
-                            Audit Verification Log:
+                        <div
+                          className={`p-3 rounded-xl border space-y-1 ${
+                            result.passed
+                              ? 'bg-[#eef4f0] border-[#d2e3d7]'
+                              : 'bg-red-50 border-red-200'
+                          }`}
+                        >
+                          <span
+                            className={`text-[10px] font-mono uppercase font-bold block ${
+                              result.passed ? 'text-[#1f4d36]' : 'text-red-800'
+                            }`}
+                          >
+                            {result.passed ? 'Audit Verification Log:' : 'Execution Error:'}
                           </span>
-                          <ul className="space-y-1 text-[#1f4d36] text-[11px] pl-3">
+                          <ul
+                            className={`space-y-1 text-[11px] pl-3 ${
+                              result.passed ? 'text-[#1f4d36]' : 'text-red-800'
+                            }`}
+                          >
                             {result.evalNotes.map((note, idx) => (
-                              <li key={idx}>✓ {note}</li>
+                              <li key={idx}>{result.passed ? '✓' : '✕'} {note}</li>
                             ))}
                           </ul>
                         </div>

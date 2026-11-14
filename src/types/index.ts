@@ -1,3 +1,8 @@
+/**
+ * FitnessGoal
+ * -----------
+ * Defines supported primary training objectives for personalized plan generation.
+ */
 export type FitnessGoal =
   | 'weight_loss'
   | 'muscle_gain'
@@ -10,6 +15,11 @@ export type ExperienceLevel = 'beginner' | 'intermediate' | 'advanced';
 
 export type WorkoutLocation = 'commercial_gym' | 'home' | 'outdoors' | 'hybrid';
 
+/**
+ * FitnessProfile
+ * --------------
+ * Encapsulates the user's fitness goals, experience level, available equipment, injuries, and dietary preferences.
+ */
 export interface FitnessProfile {
   primaryGoal: FitnessGoal | '';
   experienceLevel: ExperienceLevel | '';
@@ -86,6 +96,11 @@ export interface DailyNutritionGuidance {
   dailyRationale: string;
 }
 
+/**
+ * WorkoutSession
+ * --------------
+ * Represents a single training day containing warm-ups, exercises, cool-downs, and daily nutrition guidance.
+ */
 export interface WorkoutSession {
   id: string;
   dayNumber: number;
@@ -125,6 +140,11 @@ export interface PlanExplanation {
   citations?: CitationItem[];
 }
 
+/**
+ * FitnessPlan
+ * -----------
+ * Encapsulates a complete personalized workout routine, progression rules, and recovery guidance.
+ */
 export interface FitnessPlan {
   id: string;
   version: number;

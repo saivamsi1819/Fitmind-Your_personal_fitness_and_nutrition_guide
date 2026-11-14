@@ -39,10 +39,10 @@ export function extractStructuredSlots(
   // 1. Process entities from NER
   for (const entity of entities) {
     if (entity.category === 'equipment') {
-      equipmentSet.add(entity.text.toLowerCase());
-      provenance.equipment = entity.detectionMethod === 'standard_pretrained_ner' ? 'ner_standard' : 'ner_fitness_rule';
+      equipmentSet.add((entity.normalizedValue ? String(entity.normalizedValue) : entity.text).toLowerCase());
+      provenance.equipment = entity.detectionMethod === 'contextual_rule_ner' ? 'ner_standard' : 'ner_fitness_rule';
     } else if (entity.category === 'exercise_name') {
-      exerciseSet.add(entity.text.toLowerCase());
+      exerciseSet.add((entity.normalizedValue ? String(entity.normalizedValue) : entity.text).toLowerCase());
       provenance.exercises = 'ner_fitness_rule';
     } else if (entity.category === 'muscle_body_part') {
       muscleSet.add(entity.text.toLowerCase());
@@ -54,7 +54,7 @@ export function extractStructuredSlots(
       dietSet.add(entity.text.toLowerCase());
       provenance.dietary_preferences = 'ner_fitness_rule';
     } else if (entity.category === 'quantity_weight') {
-      const match = entity.text.match(/(\d+(?:\.\d+)?)\s*(kg|kilograms?|lbs?|pounds?|g|grams?)/i);
+      const match = entity.text.match(/(\d+(?:\.\d+)?)\s*(kg|kgs|kilograms?|lbs?|pounds?|g|grams?|oz|ounces?)/i);
       if (match) {
         weight_quantity = parseFloat(match[1]);
         weight_unit = match[2].toLowerCase();
@@ -62,7 +62,7 @@ export function extractStructuredSlots(
         provenance.weight_unit = 'ner_standard';
       }
     } else if (entity.category === 'frequency') {
-      const match = entity.text.match(/(\d+)\s*days?/i);
+      const match = entity.text.match(/(\d+)\s*[- ]?days?/i);
       if (match) {
         frequency_per_week = parseInt(match[1], 10);
         provenance.frequency_per_week = 'ner_standard';

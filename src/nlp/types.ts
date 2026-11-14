@@ -59,7 +59,8 @@ export type EntityCategory =
   | 'dietary_nutrition'
   | 'injury_limitation'
   | 'date_temporal'
-  | 'cardinal_value';
+  | 'cardinal_value'
+  | 'named_entity_general';
 
 export interface ExtractedEntity {
   text: string;
@@ -67,7 +68,8 @@ export interface ExtractedEntity {
   categoryLabel: string;
   startOffset: number;
   endOffset: number;
-  detectionMethod: 'standard_pretrained_ner' | 'fitness_domain_rule';
+  detectionMethod: 'contextual_rule_ner' | 'fitness_domain_rule' | 'fuzzy_gazetteer_ner';
+  entityTag?: string;
   normalizedValue?: string | number;
 }
 

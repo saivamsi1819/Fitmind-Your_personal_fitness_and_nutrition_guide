@@ -22,7 +22,7 @@ import {
 import { FitnessProfile, NlpAnalysisResult } from '../types';
 import { analyzeText } from '../nlp/pipeline';
 import { runEvaluation } from '../nlp/modules/evaluator';
-import { runLinguisticBenchmark } from '../nlp/modules/linguisticBenchmark';
+import { runLinguisticBenchmark, LinguisticSuiteSummary } from '../nlp/modules/linguisticBenchmark';
 
 interface NlpLabViewProps {
   onBackToChat: () => void;
@@ -47,32 +47,47 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
   const [inputText, setInputText] = useState(
     'Build a 4-day hypertrophy program with 20 kg dumbbells'
   );
-  const [analysisResult, setAnalysisResult] = useState<NlpAnalysisResult | null>(null);
+  const [analysisResult, setAnalysisResult] = useState<NlpAnalysisResult | null>(() =>
+    analyzeText('Build a 4-day hypertrophy program with 20 kg dumbbells', profile)
+  );
   const [activePanel, setActivePanel] = useState<
     'preprocessing' | 'pos' | 'ner' | 'intent' | 'slots' | 'evaluation'
   >('intent');
   const [evalSnapshot, setEvalSnapshot] = useState<ReturnType<typeof runEvaluation> | null>(null);
-  const [lingSnapshot, setLingSnapshot] = useState<ReturnType<typeof runLinguisticBenchmark> | null>(null);
+  const [lingSnapshot, setLingSnapshot] = useState<LinguisticSuiteSummary | null>(null);
   const [showMisclassifiedOnly, setShowMisclassifiedOnly] = useState(false);
 
-  // Run initial analysis on mount
-  useEffect(() => {
-    const res = analyzeText(inputText, profile);
+  /**
+   * Executes the synchronous pure-TypeScript NLP pipeline for any input query.
+   */
+  const executeAnalysis = (query: string) => {
+    if (!query.trim()) return;
+    const res = analyzeText(query, profile);
     setAnalysisResult(res);
+  };
+
+  /**
+   * Loads held-out intent classifier evaluation and linguistic extraction benchmarks.
+   */
+  const loadBenchmarks = () => {
+    setEvalSnapshot(runEvaluation());
+    setLingSnapshot(runLinguisticBenchmark());
+  };
+
+  // Ensure initial analysis reflects latest profile on mount
+  useEffect(() => {
+    executeAnalysis(inputText);
   }, []);
 
   // Compute held-out metrics lazily when opening Panel 6
   useEffect(() => {
     if (activePanel === 'evaluation' && (!evalSnapshot || !lingSnapshot)) {
-      setEvalSnapshot(runEvaluation());
-      setLingSnapshot(runLinguisticBenchmark());
+      loadBenchmarks();
     }
   }, [activePanel, evalSnapshot, lingSnapshot]);
 
   const handleAnalyze = () => {
-    if (!inputText.trim()) return;
-    const res = analyzeText(inputText, profile);
-    setAnalysisResult(res);
+    executeAnalysis(inputText);
   };
 
   const handleClear = () => {
@@ -83,8 +98,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
   const handleLoadLatestChat = () => {
     if (latestUserChatMessage) {
       setInputText(latestUserChatMessage);
-      const res = analyzeText(latestUserChatMessage, profile);
-      setAnalysisResult(res);
+      executeAnalysis(latestUserChatMessage);
     }
   };
 
@@ -106,7 +120,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
               PHASE 2 ACTIVE
             </span>
             <span className="text-[11px] text-[#576159] font-mono">
-              Deterministic In-Browser NLP
+              100% Local TypeScript NLP (Zero API Calls)
             </span>
           </div>
         </div>
@@ -161,8 +175,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                   key={idx}
                   onClick={() => {
                     setInputText(q);
-                    const res = analyzeText(q, profile);
-                    setAnalysisResult(res);
+                    executeAnalysis(q);
                   }}
                   className="rounded-lg border border-[#e8e1d3] bg-[#ffffff] px-2.5 py-1 text-[11px] text-[#576159] hover:border-[#1f4d36] hover:text-[#1f4d36] transition-colors"
                 >
@@ -493,7 +506,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                       <span>Named Entity Recognition (NER)</span>
                     </h2>
                     <p className="text-[11px] text-[#576159]">
-                      Standard pretrained entities alongside custom fitness domain gazetteers
+                      Multi-layer pure-TypeScript NER combining contextual quantity/temporal rules, custom fitness lexicons, and fuzzy Levenshtein typo tolerance
                     </p>
                   </div>
                   <span className="text-xs text-[#1f4d36] font-bold">
@@ -536,14 +549,16 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                                   className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 mx-0.5 text-xs font-semibold ${
                                     isInjury
                                       ? 'bg-red-50 border-red-200 text-red-900'
-                                      : ent.detectionMethod === 'standard_pretrained_ner'
+                                      : ent.detectionMethod === 'contextual_rule_ner'
                                       ? 'bg-blue-50 border-blue-200 text-blue-900'
+                                      : ent.detectionMethod === 'fuzzy_gazetteer_ner'
+                                      ? 'bg-amber-50 border-amber-200 text-amber-900'
                                       : 'bg-[#eef4f0] border-[#d2e3d7] text-[#1f4d36]'
                                   }`}
                                 >
                                   <span>{text.slice(ent.startOffset, ent.endOffset)}</span>
                                   <span className="text-[9px] font-mono uppercase opacity-75">
-                                    {ent.category.replace(/_/g, ' ')}
+                                    {ent.entityTag || ent.category.replace(/_/g, ' ')}
                                   </span>
                                 </span>
                               );
@@ -583,14 +598,18 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                               <td className="p-2.5">
                                 <span
                                   className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                                    ent.detectionMethod === 'standard_pretrained_ner'
+                                    ent.detectionMethod === 'contextual_rule_ner'
                                       ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                      : ent.detectionMethod === 'fuzzy_gazetteer_ner'
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                       : 'bg-[#eef4f0] text-[#1f4d36] border border-[#d2e3d7]'
                                   }`}
                                 >
-                                  {ent.detectionMethod === 'standard_pretrained_ner'
-                                    ? 'Standard Pretrained'
-                                    : 'Custom Fitness Rule'}
+                                  {ent.detectionMethod === 'contextual_rule_ner'
+                                    ? `Contextual Rule (${ent.entityTag || 'NER'})`
+                                    : ent.detectionMethod === 'fuzzy_gazetteer_ner'
+                                    ? `Fuzzy Typo Recovery → ${ent.normalizedValue}`
+                                    : 'Custom Fitness Lexicon'}
                                 </span>
                               </td>
                             </tr>
@@ -604,10 +623,10 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                 <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 text-xs space-y-1.5 text-[#576159]">
                   <span className="font-bold text-[#19211c] flex items-center space-x-1.5">
                     <Info className="h-3.5 w-3.5 text-[#1f4d36]" />
-                    <span>Distinction Between Standard and Custom NER:</span>
+                    <span>Zero-API Local TypeScript NER Architecture:</span>
                   </span>
                   <p>
-                    Standard NLP libraries naturally recognize generic numeric quantities, units, and durations ("20 kg", "4 days"). FitMind pairs this with specialized fitness lexicons recognizing exercises ("Bulgarian split squats"), equipment ("dumbbells"), and anatomical regions ("rotator cuff").
+                    Contextual pattern extractors recognize quantities, durations, training frequencies, dates, cardinals, organizations, and locations (&quot;20 kg&quot;, &quot;4-day&quot;, &quot;WHO&quot;), paired with domain fitness lexicons for exercises, equipment, anatomy, nutrition, and safety red flags plus Levenshtein typo recovery — running 100% locally in TypeScript with zero API calls.
                   </p>
                 </div>
               </div>
@@ -800,10 +819,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                     </p>
                   </div>
                   <button
-                    onClick={() => {
-                      setEvalSnapshot(runEvaluation());
-                      setLingSnapshot(runLinguisticBenchmark());
-                    }}
+                    onClick={loadBenchmarks}
                     className="rounded-full border border-[#d9d0bf] bg-[#fbf8f2] px-3 py-1 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-colors"
                   >
                     Re-compute metrics

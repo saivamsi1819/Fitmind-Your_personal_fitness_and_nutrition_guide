@@ -1,19 +1,19 @@
-import nlp from 'compromise';
 import { EntityCategory, ExtractedEntity } from '../types';
 
-// Fitness Domain Gazetteers
+// Domain-specific fitness lexicons
 const EXERCISE_NAMES = [
-  'squats', 'squat', 'back squat', 'front squat', 'goblet squat', 'bulgarian split squats',
+  'squats', 'squat', 'back squat', 'front squat', 'goblet squat', 'bulgarian split squats', 'box squats',
   'bench press', 'incline bench press', 'dumbbell bench press', 'floor press',
-  'deadlifts', 'deadlift', 'romanian deadlift', 'rdl', 'sumo deadlift', 'trap bar deadlift',
+  'deadlifts', 'deadlift', 'romanian deadlift', 'romanian deadlifts', 'rdl', 'sumo deadlift', 'trap bar deadlift',
   'overhead press', 'military press', 'shoulder press', 'push press',
   'pull-ups', 'pullups', 'pull up', 'chin-ups', 'chinups', 'lat pulldown', 'lat pulldowns',
-  'rows', 'barbell row', 'dumbbell row', 'cable row', 'pendlay row',
+  'rows', 'barbell row', 'dumbbell row', 'chest-supported dumbbell rows', 'cable row', 'pendlay row',
   'lunges', 'walking lunges', 'reverse lunges',
   'bicep curls', 'biceps curl', 'hammer curls', 'tricep extensions', 'skull crushers',
-  'push-ups', 'pushups', 'push up', 'dips', 'chest dips',
+  'push-ups', 'pushups', 'push up', 'incline push-ups', 'dips', 'chest dips',
   'plank', 'planks', 'hanging leg raises', 'crunches', 'ab rollout',
-  'running', 'sprinting', 'cycling', 'burpees', 'jumping jacks',
+  'running', 'sprinting', 'cycling', 'walking', 'burpees', 'jumping jacks', 'jumping',
+  'glute bridge', 'hip thrust', 'pallof press', 'dead bug', 'lateral raise',
 ];
 
 const EQUIPMENT_ITEMS = [
@@ -28,7 +28,7 @@ const EQUIPMENT_ITEMS = [
 const MUSCLE_GROUPS = [
   'chest', 'pecs', 'pectorals', 'upper chest',
   'back', 'lats', 'latissimus', 'rhomboids', 'upper back',
-  'shoulders', 'deltoids', 'delts', 'rotator cuff',
+  'shoulders', 'deltoids', 'delts', 'anterior deltoids', 'rotator cuff',
   'arms', 'biceps', 'triceps', 'forearms',
   'legs', 'quadriceps', 'quads', 'hamstrings', 'glutes', 'calves',
   'core', 'abdominals', 'abs', 'obliques', 'lower back', 'lumbar spine',
@@ -36,137 +36,280 @@ const MUSCLE_GROUPS = [
 ];
 
 const FOOD_NUTRITION_ITEMS = [
-  'protein', 'whey protein', 'whey', 'casein', 'creatine', 'creatine monohydrate',
+  'protein', 'high protein', 'whey protein', 'whey', 'casein', 'creatine', 'creatine monohydrate',
   'carbohydrates', 'carbs', 'fats', 'calories', 'caloric deficit', 'caloric surplus',
+  'vegan', 'vegetarian', 'keto', 'ketogenic', 'gluten-free', 'omnivore',
   'chicken breast', 'eggs', 'egg whites', 'greek yogurt', 'tofu', 'tempeh', 'lentils',
-  'oats', 'oatmeal', 'rice', 'salmon', 'tuna', 'peanut butter', 'protein powder',
+  'oats', 'oatmeal', 'rice', 'salmon', 'tuna', 'peanut butter', 'peanut allergy', 'protein powder',
   'electrolytes', 'water', 'caffeine', 'bcaa', 'multivitamin',
 ];
 
 const INJURY_LIMITATIONS = [
-  'sharp pain', 'shooting pain', 'pain', 'hurts', 'swelling', 'swelled',
-  'lower back pain', 'disc herniation', 'herniated disc', 'sciatica',
-  'knee pain', 'patellar tendonitis', 'meniscus tear',
+  'sharp pain', 'shooting pain', 'sharp pop', 'pain', 'hurts', 'swelling', 'swelled', 'swollen',
+  'lower back pain', 'lumbar disc herniation', 'disc herniation', 'herniated disc', 'sciatica',
+  'knee pain', 'knee tendonitis', 'patellar tendonitis', 'meniscus tear',
   'shoulder impingement', 'rotator cuff tear', 'labrum tear',
   'wrist strain', 'tennis elbow', 'golfer elbow', 'tendonitis',
-  'plantar fasciitis', 'shin splints', 'muscle tear', 'cramp', 'dizziness',
+  'plantar fasciitis', 'shin splints', 'muscle tear', 'cramp', 'dizziness', 'lightheaded',
 ];
 
+const KNOWN_ORGS = new Set(['WHO', 'FAO', 'CDC', 'ACSM', 'PHE', 'ISSN', 'NSCA', 'AHA', 'FitMind']);
+const KNOWN_LOCATIONS = new Set(['France', 'Paris', 'London', 'New York', 'California', 'USA', 'UK']);
+
 /**
- * Extracts entities combining:
- * 1. Standard pretrained NLP from compromise (Values, Durations, Dates, Units)
- * 2. Fitness domain rules (Exercises, Equipment, Muscle Groups, Nutrition, Injuries)
- * Returns exact startOffset and endOffset for each match.
+ * Computes bounded Levenshtein edit distance with early abort threshold for typo-tolerant entity matching.
+ */
+function boundedLevenshtein(a: string, b: string, maxDist: number): number {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const dp: number[] = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    let rowMin = dp[0];
+    for (let j = 1; j <= b.length; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+      if (dp[j] < rowMin) rowMin = dp[j];
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+  }
+  return dp[b.length];
+}
+
+/**
+ * Checks whether candidate span [start, end) overlaps any already recorded entity span.
+ */
+function overlapsExisting(entities: ExtractedEntity[], start: number, end: number): boolean {
+  return entities.some(
+    (e) =>
+      (start >= e.startOffset && start < e.endOffset) ||
+      (end > e.startOffset && end <= e.endOffset) ||
+      (start <= e.startOffset && end >= e.endOffset)
+  );
+}
+
+/**
+ * Pure-TypeScript Multi-Layer Named Entity Recognition (NER) Engine.
+ * Runs synchronously offline with zero external API calls and zero Python dependencies, combining:
+ * 1. Contextual quantity, duration, frequency, temporal, numeric cardinal, ORG/GPE span rules.
+ * 2. Longest-first custom fitness domain lexicons (exercises, equipment, muscles, nutrition, injuries).
+ * 3. Bounded Levenshtein typo-tolerant recovery for domain equipment and exercises.
  */
 export function extractNamedEntities(text: string): ExtractedEntity[] {
   if (!text || !text.trim()) return [];
 
   const entities: ExtractedEntity[] = [];
-  const lowerText = text.toLowerCase();
 
-  // Helper to safely find all occurrences of a term and record offsets
-  const findOccurrences = (
-    term: string,
-    category: EntityCategory,
-    categoryLabel: string,
-    detectionMethod: 'standard_pretrained_ner' | 'fitness_domain_rule',
-    normalizedVal?: string | number
-  ) => {
-    // Word boundary regex
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(text)) !== null) {
-      const matchText = match[0];
-      const start = match.index;
-      const end = start + matchText.length;
-
-      // Avoid overlapping duplicates
-      const isOverlapping = entities.some(
-        (e) => (start >= e.startOffset && start < e.endOffset) || (end > e.startOffset && end <= e.endOffset)
-      );
-
-      if (!isOverlapping) {
-        entities.push({
-          text: matchText,
-          category,
-          categoryLabel,
-          startOffset: start,
-          endOffset: end,
-          detectionMethod,
-          normalizedValue: normalizedVal || matchText,
-        });
-      }
+  const pushIfFree = (entity: ExtractedEntity) => {
+    if (!overlapsExisting(entities, entity.startOffset, entity.endOffset)) {
+      entities.push(entity);
     }
   };
 
-  // 1. Standard NLP: Numbers, Values, Units (compromise)
-  const doc = nlp(text);
-
-  // Measurements with units (e.g., "20 kg", "15 lbs", "45 minutes", "4 days")
-  // Regex for quantities with units
-  const quantityUnitRegex = /\b(\d+(?:\.\d+)?)\s*(kg|kilograms?|lbs?|pounds?|g|grams?|min|mins|minutes?|hours?|hrs?|days?|sets?|reps?)\b/gi;
-  let qMatch: RegExpExecArray | null;
-  while ((qMatch = quantityUnitRegex.exec(text)) !== null) {
-    const val = parseFloat(qMatch[1]);
-    const unit = qMatch[2].toLowerCase();
-    const isWeight = /kg|kilograms?|lbs?|pounds?|g|grams?/i.test(unit);
-    const isTime = /min|mins|minutes?|hours?|hrs?/i.test(unit);
-    const isFreq = /days?/i.test(unit);
-
-    entities.push({
-      text: qMatch[0],
-      category: isWeight ? 'quantity_weight' : isTime ? 'duration_time' : isFreq ? 'frequency' : 'cardinal_value',
-      categoryLabel: isWeight ? 'Weight / Mass' : isTime ? 'Duration / Time' : isFreq ? 'Frequency' : 'Quantity',
-      startOffset: qMatch.index,
-      endOffset: qMatch.index + qMatch[0].length,
-      detectionMethod: 'standard_pretrained_ner',
-      normalizedValue: `${val} ${unit}`,
+  // 1. Compound Frequencies (e.g., "4-day", "3 days a week", "5 days/week")
+  const freqRegex = /\b([1-7])\s*[- ]?(?:day|days)(?:\s+(?:a|per|\/)\s*week)?\b/gi;
+  let fMatch: RegExpExecArray | null;
+  while ((fMatch = freqRegex.exec(text)) !== null) {
+    pushIfFree({
+      text: fMatch[0],
+      category: 'frequency',
+      categoryLabel: 'Training Frequency',
+      startOffset: fMatch.index,
+      endOffset: fMatch.index + fMatch[0].length,
+      detectionMethod: 'contextual_rule_ner',
+      entityTag: 'FREQUENCY',
+      normalizedValue: `${fMatch[1]} days/week`,
     });
   }
 
-  // Pure Numbers / Cardinal values not already captured
-  const numbersJson = doc.numbers().json();
-  if (numbersJson && Array.isArray(numbersJson)) {
-    for (const num of numbersJson) {
-      const numText = num.text;
-      if (!numText) continue;
-      findOccurrences(numText, 'cardinal_value', 'Numeric Cardinal', 'standard_pretrained_ner', num.number);
+  // 2. Weight & Mass Quantities (e.g., "20 kg", "140 kg", "35 lb", "200g")
+  const weightRegex = /\b(\d+(?:\.\d+)?)\s*(kg|kgs|kilograms?|lbs?|pounds?|grams?|g|oz|ounces?)\b/gi;
+  let wMatch: RegExpExecArray | null;
+  while ((wMatch = weightRegex.exec(text)) !== null) {
+    pushIfFree({
+      text: wMatch[0],
+      category: 'quantity_weight',
+      categoryLabel: 'Weight / Mass',
+      startOffset: wMatch.index,
+      endOffset: wMatch.index + wMatch[0].length,
+      detectionMethod: 'contextual_rule_ner',
+      entityTag: 'QUANTITY',
+      normalizedValue: `${parseFloat(wMatch[1])} ${wMatch[2].toLowerCase()}`,
+    });
+  }
+
+  // 3. Session Durations & Temporal Spans (e.g., "45 minutes", "1 hour", "30-minute", "90 sec")
+  const durationRegex = /\b(\d+(?:\.\d+)?)\s*[- ]?(min|mins|minute|minutes|hour|hours|hr|hrs|sec|secs|seconds?)\b/gi;
+  let dMatch: RegExpExecArray | null;
+  while ((dMatch = durationRegex.exec(text)) !== null) {
+    const val = parseFloat(dMatch[1]);
+    const unit = dMatch[2].toLowerCase();
+    const mins = unit.startsWith('h') ? Math.round(val * 60) : unit.startsWith('s') ? Math.round(val / 60) : Math.round(val);
+    pushIfFree({
+      text: dMatch[0],
+      category: 'duration_time',
+      categoryLabel: 'Duration / Time',
+      startOffset: dMatch.index,
+      endOffset: dMatch.index + dMatch[0].length,
+      detectionMethod: 'contextual_rule_ner',
+      entityTag: 'TIME',
+      normalizedValue: `${mins} mins`,
+    });
+  }
+
+  // 4. Temporal / Date Expressions (e.g., "10 to 12 weeks", "2 weeks", "600 calories")
+  const dateRegex = /\b(\d+(?:\s*(?:to|-)\s*\d+)?)\s*(weeks?|months?|years?)\b/gi;
+  let dtMatch: RegExpExecArray | null;
+  while ((dtMatch = dateRegex.exec(text)) !== null) {
+    pushIfFree({
+      text: dtMatch[0],
+      category: 'date_temporal',
+      categoryLabel: 'Temporal / Timeline',
+      startOffset: dtMatch.index,
+      endOffset: dtMatch.index + dtMatch[0].length,
+      detectionMethod: 'contextual_rule_ner',
+      entityTag: 'DATE',
+      normalizedValue: dtMatch[0],
+    });
+  }
+
+  // 5. Organizations, Locations & Named Proper Nouns (e.g., WHO, FAO, CDC, ACSM, France)
+  const properRegex = /\b([A-Z]{2,6}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\b/g;
+  let pMatch: RegExpExecArray | null;
+  while ((pMatch = properRegex.exec(text)) !== null) {
+    const token = pMatch[0];
+    if (pMatch.index === 0 && !KNOWN_ORGS.has(token) && !KNOWN_LOCATIONS.has(token)) {
+      continue;
+    }
+    if (KNOWN_ORGS.has(token)) {
+      pushIfFree({
+        text: token,
+        category: 'named_entity_general',
+        categoryLabel: 'Organization',
+        startOffset: pMatch.index,
+        endOffset: pMatch.index + token.length,
+        detectionMethod: 'contextual_rule_ner',
+        entityTag: 'ORG',
+        normalizedValue: token,
+      });
+    } else if (KNOWN_LOCATIONS.has(token)) {
+      pushIfFree({
+        text: token,
+        category: 'named_entity_general',
+        categoryLabel: 'Geopolitical Location',
+        startOffset: pMatch.index,
+        endOffset: pMatch.index + token.length,
+        detectionMethod: 'contextual_rule_ner',
+        entityTag: 'GPE',
+        normalizedValue: token,
+      });
     }
   }
 
-  // 2. Custom Fitness Rules: Exercises
-  // Sort by length descending so multi-word exercises take priority ("barbell bench press" before "bench press")
-  const sortedExercises = [...EXERCISE_NAMES].sort((a, b) => b.length - a.length);
-  for (const ex of sortedExercises) {
-    findOccurrences(ex, 'exercise_name', 'Exercise Movement', 'fitness_domain_rule');
+  // 6. Numeric Cardinals (sets, reps, standalone counts not already consumed by weights/durations)
+  const cardinalRegex = /\b\d+(?:\.\d+)?\b/g;
+  let cMatch: RegExpExecArray | null;
+  while ((cMatch = cardinalRegex.exec(text)) !== null) {
+    pushIfFree({
+      text: cMatch[0],
+      category: 'cardinal_value',
+      categoryLabel: 'Numeric Cardinal',
+      startOffset: cMatch.index,
+      endOffset: cMatch.index + cMatch[0].length,
+      detectionMethod: 'contextual_rule_ner',
+      entityTag: 'CARDINAL',
+      normalizedValue: parseFloat(cMatch[0]),
+    });
   }
 
-  // 3. Custom Fitness Rules: Equipment
-  const sortedEquipment = [...EQUIPMENT_ITEMS].sort((a, b) => b.length - a.length);
-  for (const eq of sortedEquipment) {
-    findOccurrences(eq, 'equipment', 'Gym Equipment', 'fitness_domain_rule');
+  // 7. Custom Fitness Domain Rules (longest-first phrase matching)
+  const findDomainMatches = (term: string, category: EntityCategory, categoryLabel: string, tag: string) => {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      pushIfFree({
+        text: match[0],
+        category,
+        categoryLabel,
+        startOffset: match.index,
+        endOffset: match.index + match[0].length,
+        detectionMethod: 'fitness_domain_rule',
+        entityTag: tag,
+        normalizedValue: match[0],
+      });
+    }
+  };
+
+  const domainGroups: Array<{ items: string[]; category: EntityCategory; label: string; tag: string }> = [
+    { items: INJURY_LIMITATIONS, category: 'injury_limitation', label: 'Injury / Safety Limitation', tag: 'INJURY' },
+    { items: EXERCISE_NAMES, category: 'exercise_name', label: 'Exercise Movement', tag: 'EXERCISE' },
+    { items: EQUIPMENT_ITEMS, category: 'equipment', label: 'Gym Equipment', tag: 'EQUIPMENT' },
+    { items: MUSCLE_GROUPS, category: 'muscle_body_part', label: 'Muscle / Joint Area', tag: 'ANATOMY' },
+    { items: FOOD_NUTRITION_ITEMS, category: 'dietary_nutrition', label: 'Dietary & Nutrition', tag: 'NUTRITION' },
+  ];
+
+  for (const group of domainGroups) {
+    const sortedTerms = [...group.items].sort((a, b) => b.length - a.length);
+    for (const term of sortedTerms) {
+      findDomainMatches(term, group.category, group.label, group.tag);
+    }
   }
 
-  // 4. Custom Fitness Rules: Muscle groups and body parts
-  const sortedMuscles = [...MUSCLE_GROUPS].sort((a, b) => b.length - a.length);
-  for (const muscle of sortedMuscles) {
-    findOccurrences(muscle, 'muscle_body_part', 'Muscle / Joint Area', 'fitness_domain_rule');
+  // 8. Typo-tolerant Fuzzy Equipment & Exercise Recovery (Levenshtein edit distance = 1)
+  const wordRegex = /[A-Za-z]{5,}/g;
+  let wTok: RegExpExecArray | null;
+  while ((wTok = wordRegex.exec(text)) !== null) {
+    const word = wTok[0];
+    const cleanWord = word.toLowerCase();
+    const start = wTok.index;
+    const end = start + word.length;
+    if (overlapsExisting(entities, start, end)) continue;
+
+    let recovered = false;
+    for (const eq of EQUIPMENT_ITEMS) {
+      if (!eq.includes(' ') && eq.length >= 5 && boundedLevenshtein(cleanWord, eq, 1) === 1) {
+        pushIfFree({
+          text: word,
+          category: 'equipment',
+          categoryLabel: 'Gym Equipment (Typo Corrected)',
+          startOffset: start,
+          endOffset: end,
+          detectionMethod: 'fuzzy_gazetteer_ner',
+          entityTag: 'EQUIPMENT',
+          normalizedValue: eq,
+        });
+        recovered = true;
+        break;
+      }
+    }
+    if (recovered) continue;
+
+    for (const ex of EXERCISE_NAMES) {
+      if (!ex.includes(' ') && ex.length >= 5 && boundedLevenshtein(cleanWord, ex, 1) === 1) {
+        pushIfFree({
+          text: word,
+          category: 'exercise_name',
+          categoryLabel: 'Exercise Movement (Typo Corrected)',
+          startOffset: start,
+          endOffset: end,
+          detectionMethod: 'fuzzy_gazetteer_ner',
+          entityTag: 'EXERCISE',
+          normalizedValue: ex,
+        });
+        break;
+      }
+    }
   }
 
-  // 5. Custom Fitness Rules: Food and nutrition items
-  const sortedFood = [...FOOD_NUTRITION_ITEMS].sort((a, b) => b.length - a.length);
-  for (const food of sortedFood) {
-    findOccurrences(food, 'dietary_nutrition', 'Dietary & Nutrition', 'fitness_domain_rule');
-  }
-
-  // 6. Custom Fitness Rules: Injury and safety flags
-  const sortedInjuries = [...INJURY_LIMITATIONS].sort((a, b) => b.length - a.length);
-  for (const injury of sortedInjuries) {
-    findOccurrences(injury, 'injury_limitation', 'Injury / Safety Limitation', 'fitness_domain_rule');
-  }
-
-  // Sort entities by startOffset
   return entities.sort((a, b) => a.startOffset - b.startOffset);
+}
+
+/**
+ * Extracts named entities across multiple input strings synchronously.
+ */
+export function extractNamedEntitiesBatch(texts: string[]): ExtractedEntity[][] {
+  return texts.map((t) => extractNamedEntities(t));
 }

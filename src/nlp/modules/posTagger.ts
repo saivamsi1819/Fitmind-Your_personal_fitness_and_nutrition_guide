@@ -1,53 +1,75 @@
-import nlp from 'compromise';
 import { PosResult, PosTagItem } from '../types';
 
-interface CompromiseTerm {
-  text: string;
-  tags: string[];
-}
+const DETERMINERS = new Set([
+  'a', 'an', 'the', 'this', 'that', 'these', 'those', 'my', 'your', 'our',
+  'their', 'his', 'her', 'its', 'some', 'any', 'every', 'each', 'all', 'no',
+]);
 
-interface CompromiseSentence {
-  terms: CompromiseTerm[];
-}
+const CONJUNCTIONS = new Set(['and', 'or', 'but', 'nor', 'yet', 'so', 'while']);
+
+const PREPOSITIONS = new Set([
+  'with', 'without', 'for', 'to', 'from', 'in', 'on', 'at', 'by', 'of',
+  'during', 'between', 'over', 'under', 'around', 'through', 'per', 'as',
+  'into', 'about', 'after', 'before', 'outside', 'inside',
+]);
+
+const PRONOUNS = new Set(['i', 'me', 'you', 'we', 'us', 'they', 'them', 'it', 'he', 'she', 'what', 'which', 'where', 'how', 'when', 'why']);
+
+const MODAL_VERBS = new Set(['can', 'cannot', 'could', 'should', 'would', 'will', 'may', 'might', 'must']);
+
+const VERBS = new Set([
+  'be', 'is', 'am', 'are', 'was', 'were', 'do', 'does', 'did', 'have', 'has', 'had',
+  'build', 'create', 'design', 'make', 'program', 'plan', 'track', 'lose', 'gain',
+  'burn', 'improve', 'increase', 'decrease', 'reduce', 'adapt', 'modify', 'replace',
+  'sprint', 'run', 'jog', 'walk', 'lift', 'squat', 'deadlift', 'press', 'row', 'curl',
+  'pull', 'push', 'stretch', 'warm', 'cool', 'cut', 'bulk', 'rest', 'recover',
+  'eat', 'drink', 'consume', 'train', 'workout', 'work', 'avoid', 'include', 'exclude',
+  'hurt', 'hurts', 'feel', 'felt', 'want', 'need', 'check', 'explain', 'help', 'start',
+  'flare', 'brace', 'breathe', 'recommend', 'suggest',
+]);
+
+const ADVERBS = new Set([
+  'not', 'never', 'always', 'often', 'sometimes', 'usually', 'safely', 'slowly',
+  'quickly', 'rapidly', 'gradually', 'consistently', 'properly', 'heavily', 'lightly',
+  'only', 'just', 'still', 'also', 'very', 'too', 'more', 'less', 'well', 'now',
+]);
+
+const ADJECTIVES = new Set([
+  'heavy', 'light', 'strong', 'weak', 'sharp', 'dull', 'sore', 'tight', 'stiff',
+  'lean', 'vegan', 'vegetarian', 'ketogenic', 'healthy', 'safe', 'joint', 'flat',
+  'incline', 'adjustable', 'upper', 'lower', 'full', 'daily', 'weekly', 'moderate',
+  'vigorous', 'intense', 'quick', 'beginner', 'intermediate', 'advanced', 'practical',
+  'sore', 'exhausted', 'optimal', 'lumbar', 'bulgarian', 'romanian', 'high', 'low',
+]);
+
+const MEASUREMENT_UNITS = new Set([
+  'kg', 'kgs', 'kilogram', 'kilograms', 'lb', 'lbs', 'pound', 'pounds',
+  'g', 'grams', 'gram', 'min', 'mins', 'minute', 'minutes', 'hour', 'hours',
+  'hr', 'hrs', 'day', 'days', 'week', 'weeks', 'set', 'sets', 'rep', 'reps',
+  'kcal', 'calories', 'cal',
+]);
+
+const SINGULAR_NOUN_EXCEPTIONS = new Set(['press', 'fitness', 'stress', 'progress', 'mass', 'tennis', 'plantar', 'leg', 'bodyweight']);
 
 /**
- * Maps compromise POS tags to standard grammatical categories,
- * human-readable descriptions, and role in fitness NLP requests.
+ * Assigns a Penn Treebank grammatical tag and fitness functional role to a single normalized token.
  */
-function mapCompromiseTag(tags: string[]): {
+function classifyToken(
+  rawToken: string,
+  idx: number,
+  tokens: string[]
+): {
   primaryTag: string;
   category: PosTagItem['category'];
   description: string;
   role: string;
 } {
-  const tagSet = new Set(tags);
+  const lower = rawToken.toLowerCase();
+  const alphaOnly = lower.replace(/[^a-z0-9'-]/g, '');
+  const prevLower = idx > 0 ? tokens[idx - 1].toLowerCase() : '';
+  const nextLower = idx + 1 < tokens.length ? tokens[idx + 1].toLowerCase() : '';
 
-  if (tagSet.has('Verb')) {
-    if (tagSet.has('Modal')) {
-      return {
-        primaryTag: 'MD (Modal Verb)',
-        category: 'Verb',
-        description: 'Modal auxiliary verb expressing possibility or necessity',
-        role: 'Identifies user intent certainty or condition (e.g., "can", "should")',
-      };
-    }
-    if (tagSet.has('Infinitive') || tagSet.has('Imperative')) {
-      return {
-        primaryTag: 'VB (Base Verb / Imperative)',
-        category: 'Verb',
-        description: 'Base form verb expressing an action command or desire',
-        role: 'Primary fitness action or command (e.g., "build", "squat", "lose")',
-      };
-    }
-    return {
-      primaryTag: 'V (Verb)',
-      category: 'Verb',
-      description: 'Action, state, or occurrence',
-      role: 'Action in workout instruction or goal',
-    };
-  }
-
-  if (tagSet.has('NumericValue') || tagSet.has('Value') || tagSet.has('Cardinal')) {
+  if (/^\d+(?:\.\d+)?$/.test(alphaOnly)) {
     return {
       primaryTag: 'CD (Cardinal Number)',
       category: 'Value',
@@ -56,7 +78,7 @@ function mapCompromiseTag(tags: string[]): {
     };
   }
 
-  if (tagSet.has('Unit')) {
+  if (MEASUREMENT_UNITS.has(alphaOnly)) {
     return {
       primaryTag: 'NN (Unit of Measure)',
       category: 'Noun',
@@ -65,59 +87,16 @@ function mapCompromiseTag(tags: string[]): {
     };
   }
 
-  if (tagSet.has('Noun')) {
-    if (tagSet.has('Plural')) {
-      return {
-        primaryTag: 'NNS (Noun Plural)',
-        category: 'Noun',
-        description: 'Plural object, equipment, or muscle group',
-        role: 'Physical equipment or multi-joint targets (e.g., "dumbbells", "squats")',
-      };
-    }
-    if (tagSet.has('ProperNoun')) {
-      return {
-        primaryTag: 'NNP (Proper Noun)',
-        category: 'Noun',
-        description: 'Named entity, brand, or formal terminology',
-        role: 'Specific exercise names, institutions, or programs (e.g., "FitMind", "ACSM")',
-      };
-    }
+  if (MODAL_VERBS.has(alphaOnly)) {
     return {
-      primaryTag: 'NN (Noun Singular)',
-      category: 'Noun',
-      description: 'Singular object, concept, or body part',
-      role: 'Primary fitness entity, equipment, or muscle (e.g., "hypertrophy", "bench")',
+      primaryTag: 'MD (Modal Verb)',
+      category: 'Verb',
+      description: 'Modal auxiliary verb expressing possibility or necessity',
+      role: 'Identifies user intent certainty or constraint (e.g., "can", "cannot", "should")',
     };
   }
 
-  if (tagSet.has('Adjective')) {
-    return {
-      primaryTag: 'JJ (Adjective)',
-      category: 'Adjective',
-      description: 'Descriptive property or intensity modifier',
-      role: 'Qualifies intensity, load, or preference (e.g., "heavy", "lean", "sharp")',
-    };
-  }
-
-  if (tagSet.has('Adverb')) {
-    return {
-      primaryTag: 'RB (Adverb)',
-      category: 'Adverb',
-      description: 'Modifier of verbs, adjectives, or frequency',
-      role: 'Specifies frequency, negation, or degree (e.g., "safely", "not", "consistently")',
-    };
-  }
-
-  if (tagSet.has('Preposition') || tagSet.has('Connector')) {
-    return {
-      primaryTag: 'IN (Preposition / Connector)',
-      category: 'Preposition',
-      description: 'Preposition indicating relationship or instrument',
-      role: 'Connects exercise to equipment or constraints (e.g., "with", "without", "for")',
-    };
-  }
-
-  if (tagSet.has('Determiner')) {
+  if (DETERMINERS.has(alphaOnly)) {
     return {
       primaryTag: 'DT (Determiner)',
       category: 'Determiner',
@@ -126,7 +105,7 @@ function mapCompromiseTag(tags: string[]): {
     };
   }
 
-  if (tagSet.has('Conjunction')) {
+  if (CONJUNCTIONS.has(alphaOnly)) {
     return {
       primaryTag: 'CC (Coordinating Conjunction)',
       category: 'Conjunction',
@@ -135,26 +114,97 @@ function mapCompromiseTag(tags: string[]): {
     };
   }
 
-  // Fallback
+  if (PREPOSITIONS.has(alphaOnly)) {
+    return {
+      primaryTag: 'IN (Preposition / Connector)',
+      category: 'Preposition',
+      description: 'Preposition indicating relationship or instrument',
+      role: 'Connects exercise to equipment or constraints (e.g., "with", "without", "for")',
+    };
+  }
+
+  if (ADVERBS.has(alphaOnly) || (alphaOnly.endsWith('ly') && alphaOnly.length > 4 && !ADJECTIVES.has(alphaOnly))) {
+    return {
+      primaryTag: 'RB (Adverb)',
+      category: 'Adverb',
+      description: 'Modifier of verbs, adjectives, or frequency',
+      role: 'Specifies frequency, negation, or degree (e.g., "safely", "not", "quickly")',
+    };
+  }
+
+  // Disambiguate verbs from nouns using lexicon, sentence-initial imperative cue, and infinitive marker
+  const isInfinitiveCue = prevLower === 'to' || MODAL_VERBS.has(prevLower);
+  const isSentenceStartVerb = idx === 0 && VERBS.has(alphaOnly);
+  if (
+    VERBS.has(alphaOnly) ||
+    isInfinitiveCue ||
+    isSentenceStartVerb ||
+    (alphaOnly.endsWith('ing') && !['training', 'running', 'cycling', 'sprinting', 'swelling'].includes(alphaOnly) && prevLower !== 'of')
+  ) {
+    return {
+      primaryTag: idx === 0 ? 'VB (Base Verb / Imperative)' : 'V (Verb)',
+      category: 'Verb',
+      description: idx === 0 ? 'Base form verb expressing an action command or desire' : 'Action, state, or occurrence',
+      role: idx === 0
+        ? 'Primary fitness action or command (e.g., "build", "sprint", "program")'
+        : 'Action in workout instruction or goal',
+    };
+  }
+
+  if (
+    ADJECTIVES.has(alphaOnly) ||
+    ((alphaOnly.endsWith('ous') || alphaOnly.endsWith('ive') || alphaOnly.endsWith('able')) && alphaOnly.length > 5) ||
+    (idx === 0 && !alphaOnly.endsWith('s') && nextLower && VERBS.has(nextLower) === false && ADJECTIVES.has(alphaOnly))
+  ) {
+    return {
+      primaryTag: 'JJ (Adjective)',
+      category: 'Adjective',
+      description: 'Descriptive property or intensity modifier',
+      role: 'Qualifies intensity, load, or preference (e.g., "heavy", "strong", "sharp")',
+    };
+  }
+
+  if (PRONOUNS.has(alphaOnly)) {
+    return {
+      primaryTag: 'PRP (Pronoun)',
+      category: 'Other',
+      description: 'Personal or interrogative pronoun',
+      role: 'Identifies speaker or question focus',
+    };
+  }
+
+  // Proper nouns (mid-sentence capitalized acronyms/brands like ACSM, WHO, Romanian)
+  if (idx > 0 && /^[A-Z]/.test(rawToken) && alphaOnly.length > 1) {
+    return {
+      primaryTag: 'NNP (Proper Noun)',
+      category: 'Noun',
+      description: 'Named entity, institution, or formal terminology',
+      role: 'Specific program, organization, or proper modifier (e.g., "ACSM", "WHO")',
+    };
+  }
+
+  // Plural vs singular nouns
+  if (alphaOnly.endsWith('s') && alphaOnly.length > 3 && !SINGULAR_NOUN_EXCEPTIONS.has(alphaOnly)) {
+    return {
+      primaryTag: 'NNS (Noun Plural)',
+      category: 'Noun',
+      description: 'Plural object, equipment, or muscle group',
+      role: 'Physical equipment or multi-joint targets (e.g., "dumbbells", "muscles", "squats")',
+    };
+  }
+
   return {
-    primaryTag: tags[0] || 'UNK',
-    category: 'Other',
-    description: tags.join(', ') || 'Unclassified term',
-    role: 'Syntactic constituent',
+    primaryTag: 'NN (Noun Singular)',
+    category: 'Noun',
+    description: 'Singular object, concept, or body part',
+    role: 'Primary fitness entity, equipment, or muscle (e.g., "hypertrophy", "bench", "chest")',
   };
 }
 
 /**
- * Performs Part-of-Speech tagging using compromise NLP.
- * Extracts tokens, mapped Penn-Treebank tags, descriptions,
- * and identifies core Actions (verbs), Objects (nouns), and Modifiers.
+ * Performs deterministic Part-of-Speech tagging in pure TypeScript using lexical rules and syntactic context.
+ * Extracts tokens, Penn-Treebank tags, descriptions, and core Actions, Objects, and Modifiers.
  */
-const IMPERATIVE_FITNESS_VERBS = new Set([
-  'sprint', 'run', 'jog', 'walk', 'lift', 'squat', 'deadlift', 'press', 'row',
-  'pull', 'push', 'stretch', 'warm', 'cool', 'build', 'design', 'program',
-  'plan', 'track', 'cut', 'bulk', 'rest', 'recover', 'breathe', 'brace',
-]);
-
 export function tagPartsOfSpeech(inputText: string): PosResult {
   const clean = inputText.trim();
   if (!clean) {
@@ -166,48 +216,39 @@ export function tagPartsOfSpeech(inputText: string): PosResult {
     };
   }
 
-  const doc = nlp(clean);
-  const jsonSentences: CompromiseSentence[] = doc.json();
+  const rawTokens = clean
+    .replace(/([.,!?;:()]+)/g, ' $1 ')
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => tok && !/^[.,!?;:()]+$/.test(tok));
 
   const tags: PosTagItem[] = [];
   const actionsIdentified: string[] = [];
   const objectsIdentified: string[] = [];
   const modifiersIdentified: string[] = [];
 
-  for (const sentence of jsonSentences) {
-    if (!sentence.terms) continue;
-    for (let idx = 0; idx < sentence.terms.length; idx++) {
-      const term = sentence.terms[idx];
-      const normalizedWord = term.text.toLowerCase().replace(/[^a-z]/g, '');
-      const nextTerm = sentence.terms[idx + 1];
-      const nextTags = new Set(nextTerm?.tags || []);
+  for (let idx = 0; idx < rawTokens.length; idx++) {
+    const token = rawTokens[idx];
+    const { primaryTag, category, description, role } = classifyToken(token, idx, rawTokens);
 
-      // Disambiguate imperative fitness verbs at sentence start when followed by modifier/object/preposition
-      const effectiveTags =
-        idx === 0 &&
-        IMPERATIVE_FITNESS_VERBS.has(normalizedWord) &&
-        !term.tags.includes('Verb') &&
-        (nextTags.has('Adverb') || nextTags.has('Preposition') || nextTags.has('Determiner') || nextTags.has('Noun') || !nextTerm)
-          ? ['Verb', 'Imperative', ...term.tags.filter((t) => t !== 'Noun')]
-          : term.tags;
+    tags.push({
+      token,
+      tag: primaryTag,
+      category,
+      description,
+      grammaticalRole: role,
+    });
 
-      const { primaryTag, category, description, role } = mapCompromiseTag(effectiveTags);
-
-      tags.push({
-        token: term.text,
-        tag: primaryTag,
-        category,
-        description,
-        grammaticalRole: role,
-      });
-
-      if (category === 'Verb' && !actionsIdentified.includes(term.text.toLowerCase())) {
-        actionsIdentified.push(term.text.toLowerCase());
-      } else if (category === 'Noun' && !objectsIdentified.includes(term.text.toLowerCase())) {
-        objectsIdentified.push(term.text.toLowerCase());
-      } else if ((category === 'Adjective' || category === 'Adverb') && !modifiersIdentified.includes(term.text.toLowerCase())) {
-        modifiersIdentified.push(term.text.toLowerCase());
-      }
+    const lower = token.toLowerCase();
+    if (category === 'Verb' && !actionsIdentified.includes(lower)) {
+      actionsIdentified.push(lower);
+    } else if (category === 'Noun' && !objectsIdentified.includes(lower)) {
+      objectsIdentified.push(lower);
+    } else if (
+      (category === 'Adjective' || category === 'Adverb') &&
+      !modifiersIdentified.includes(lower)
+    ) {
+      modifiersIdentified.push(lower);
     }
   }
 

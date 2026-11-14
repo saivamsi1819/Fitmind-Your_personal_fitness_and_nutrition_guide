@@ -140,7 +140,9 @@ export default function App() {
     }
   }, [previousPlan]);
 
-  // Send message to server Gemini endpoint
+  /**
+   * Submits user message to local NLP pipeline and server-side chat proxy.
+   */
   const handleSendMessage = async (text: string) => {
     if (!text.trim() || isLoading) return;
 
@@ -338,14 +340,18 @@ export default function App() {
     }
   };
 
-  // Retry the last failed message
+  /**
+   * Retries the last failed message request.
+   */
   const handleRetry = () => {
     if (lastUserPrompt) {
       handleSendMessage(lastUserPrompt);
     }
   };
 
-  // Onboarding completion
+  /**
+   * Saves user profile and bootstraps personalized workout plan.
+   */
   const handleOnboardingComplete = (newProfile: FitnessProfile) => {
     setProfile(newProfile);
     setShowOnboarding(false);
@@ -380,7 +386,9 @@ What would you like to focus on first today?`,
     setMessages((prev) => [...prev, confirmationMessage]);
   };
 
-  // Session reset
+  /**
+   * Clears chat state and session storage.
+   */
   const handleResetSession = (clearProfileToo: boolean) => {
     setMessages([INITIAL_GREETING]);
     setLastUserPrompt(null);
@@ -412,6 +420,9 @@ What would you like to focus on first today?`,
     profile: 'Profile',
   };
 
+  /**
+   * Navigates to the Visual Guide for a selected equipment item or exercise.
+   */
   const handleOpenEquipment = (equipmentId: string, sourceTab?: ActiveTab) => {
     const returnSource = sourceTab || activeTab;
     setVisualReturnTab(returnSource !== 'visual-guide' ? returnSource : null);

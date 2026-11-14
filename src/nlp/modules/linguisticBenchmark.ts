@@ -8,7 +8,7 @@
  */
 
 import { tagPartsOfSpeech } from './posTagger';
-import { extractNamedEntities } from './ner';
+import { extractNamedEntitiesBatch } from './ner';
 import { extractStructuredSlots } from './slotExtractor';
 import { preprocessText } from './preprocessing';
 import { intentClassifier } from './intentClassifier';
@@ -138,7 +138,7 @@ export const LINGUISTIC_TEST_CASES = [
 ];
 
 /**
- * Executes the linguistic and structured extraction benchmark.
+ * Executes the linguistic and structured extraction benchmark synchronously in TypeScript.
  * Computes real, non-hallucinated accuracy on real test cases.
  */
 export function runLinguisticBenchmark(): LinguisticSuiteSummary {
@@ -146,7 +146,12 @@ export function runLinguisticBenchmark(): LinguisticSuiteSummary {
   const categoryBreakdown: Record<string, { total: number; passed: number }> = {};
   const results: LinguisticBenchmarkResult[] = [];
 
-  for (const test of LINGUISTIC_TEST_CASES) {
+  const batchEntities = extractNamedEntitiesBatch(
+    LINGUISTIC_TEST_CASES.map((test) => test.inputQuery)
+  );
+
+  for (let i = 0; i < LINGUISTIC_TEST_CASES.length; i++) {
+    const test = LINGUISTIC_TEST_CASES[i];
     const startTime = performance.now();
 
     if (!categoryBreakdown[test.category]) {
@@ -156,7 +161,7 @@ export function runLinguisticBenchmark(): LinguisticSuiteSummary {
 
     const preprocessed = preprocessText(test.inputQuery);
     const pos = tagPartsOfSpeech(preprocessed.normalizedText || test.inputQuery);
-    const entities = extractNamedEntities(test.inputQuery);
+    const entities = batchEntities[i] || [];
     const intent = intentClassifier.predict(test.inputQuery);
     const slots = extractStructuredSlots(test.inputQuery, intent, entities);
 

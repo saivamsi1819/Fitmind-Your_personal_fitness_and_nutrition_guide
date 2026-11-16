@@ -1,7 +1,10 @@
+import fs from 'fs';
+import path from 'path';
 import { pipeline, env } from '@huggingface/transformers';
 
 export const EMBEDDING_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 export const EMBEDDING_DIM = 384;
+const MODEL_CACHE_DIR = path.resolve(process.cwd(), '.cache');
 
 type ExtractorFn = (
   input: string | string[],
@@ -17,6 +20,10 @@ let modelError: string | null = null;
  */
 async function getExtractor(): Promise<ExtractorFn> {
   if (!extractorPromise) {
+    if (!fs.existsSync(MODEL_CACHE_DIR)) {
+      fs.mkdirSync(MODEL_CACHE_DIR, { recursive: true });
+    }
+    env.cacheDir = MODEL_CACHE_DIR;
     env.allowRemoteModels = true;
     extractorPromise = pipeline('feature-extraction', EMBEDDING_MODEL_ID, {
       dtype: 'q8',

@@ -19,7 +19,6 @@ import { analyzeTextAsync } from './nlp/pipeline';
 import { fetchRagDocuments, RagDocumentSummary, searchRagDense } from './retrieval/ragApi';
 import { PlanManager } from './components/PlanManager';
 import { Phase4TestSuite } from './components/Phase4TestSuite';
-import { DemonstrationMode } from './components/DemonstrationMode';
 import { VisualGuideView } from './components/VisualGuideView';
 import { HighlightedEquipmentText } from './components/EquipmentText';
 import {
@@ -42,6 +41,9 @@ const INITIAL_PROFILE: FitnessProfile = {
   dietaryPreferences: [],
   sleepHoursPerNight: '7-8 hours',
   energyRecoveryNotes: '',
+  completedSessionsCount: 0,
+  completedSessionIds: [],
+  completedExerciseIds: [],
 };
 
 const INITIAL_GREETING: ChatMessage = {
@@ -436,7 +438,6 @@ What would you like to focus on first today?`,
     'visual-guide': 'Visual Guide',
     'nlp-lab': 'NLP Lab',
     library: 'Library',
-    demo: 'Demo Mode',
     'test-suite': 'Test Suite',
     profile: 'Profile',
   };
@@ -639,6 +640,62 @@ What would you like to focus on first today?`,
                     </p>
                   </div>
 
+                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 sm:col-span-2">
+                    {(() => {
+                      const fallbackKey = [
+                        profile.primaryGoal,
+                        profile.experienceLevel,
+                        profile.trainingDaysPerWeek,
+                        profile.sessionDurationMinutes,
+                        (profile.availableEquipment || []).join('|'),
+                        profile.injuriesOrLimitations || '',
+                      ].join('::');
+                      const activePlanForProfile = currentPlan || generatePersonalizedPlan({ profile });
+                      const scopeKey = currentPlan ? currentPlan.id : `default:${fallbackKey}`;
+                      const doneSessionIds = profile.completedSessionIds || [];
+                      const doneExerciseIds = profile.completedExerciseIds || [];
+                      const activeDaySession =
+                        activePlanForProfile.sessions.find((s) => {
+                          const doneInDay = s.exercises.filter((ex) =>
+                            doneExerciseIds.includes(`${scopeKey}:${s.id}:${ex.id}`)
+                          ).length;
+                          return doneInDay > 0 && doneInDay < s.exercises.length;
+                        }) ||
+                        activePlanForProfile.sessions.find(
+                          (s) => !doneSessionIds.includes(`${scopeKey}:${s.id}`)
+                        ) ||
+                        activePlanForProfile.sessions[activePlanForProfile.sessions.length - 1];
+                      const totalDailyExercises = activeDaySession ? activeDaySession.exercises.length : 0;
+                      const doneDailyExercises = activeDaySession
+                        ? activeDaySession.exercises.filter((ex) =>
+                            doneExerciseIds.includes(`${scopeKey}:${activeDaySession.id}:${ex.id}`)
+                          ).length
+                        : 0;
+                      const dailyPercent =
+                        totalDailyExercises > 0
+                          ? Math.round((doneDailyExercises / totalDailyExercises) * 100)
+                          : 0;
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
+                              Daily Training Progress{activeDaySession ? ` · ${activeDaySession.dayName.split(':')[0]}` : ''}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-[#1f4d36]">
+                              {doneDailyExercises} / {totalDailyExercises} exercises ({dailyPercent}%)
+                            </span>
+                          </div>
+                          <div className="h-2.5 w-full rounded-full bg-[#e8e1d3] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#1f4d36] transition-all duration-300"
+                              style={{ width: `${dailyPercent}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
                   <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
                       Workout Location
@@ -716,19 +773,6 @@ What would you like to focus on first today?`,
         )}
 
         {activeTab === 'library' && <FitnessLibraryView onBackToChat={() => setActiveTab('chat')} />}
-
-        {activeTab === 'demo' && (
-          <DemonstrationMode
-            onLoadScenarioToChat={(prompt, scenarioProfile) => {
-              setProfile(scenarioProfile);
-              setShowOnboarding(false);
-              setShowIntroOverview(false);
-              setActiveTab('chat');
-              handleSendMessage(prompt);
-            }}
-            onOpenEquipment={(id) => handleOpenEquipment(id, 'demo')}
-          />
-        )}
       </main>
 
       {/* Edit Profile Modal */}

@@ -4,15 +4,22 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import multer from 'multer';
 import { GoogleGenAI } from '@google/genai';
-import { extractNamedEntitiesBatch } from './src/nlp/modules/ner';
+import { extractNamedEntities, extractNamedEntitiesBatch } from './src/nlp/modules/ner';
 import {
   embedBatch,
   embedText,
   getLocalEmbedderStatus,
   warmupLocalEmbedder,
 } from './src/server/localEmbedder';
+import {
+  extractBertTokens,
+  getLocalNerStatus,
+  locateBertSpanInText,
+  warmupLocalNer,
+} from './src/server/localNer';
 import { scoreEmbeddingIntent, scoreEmbeddingIntentBatch } from './src/nlp/modules/semanticIntentScorer';
 import { MAX_RAG_FILE_SIZE_BYTES, vectorStore } from './src/server/vectorStore';
+import { ExtractedEntity } from './src/nlp/types';
 
 // Load local overrides (.env.local) first if present, then fallback to .env
 dotenv.config({ path: '.env.local' });
@@ -62,8 +69,9 @@ app.get('/api/health', (_req: Request, res: Response) => {
     app: 'FitMind',
     version: '2.0.0-sqlite-rag',
     hasGeminiKey: Boolean(apiKey),
-    nlpEngine: 'minilm-l6-v2-compromise-typescript',
+    nlpEngine: 'minilm-l6-v2-bert-compromise-typescript',
     embedder: getLocalEmbedderStatus(),
+    ner: getLocalNerStatus(),
     vectorStore: vectorStore.getStats(),
     timestamp: new Date().toISOString(),
   });
@@ -73,9 +81,10 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.get('/api/nlp/status', (_req: Request, res: Response) => {
   res.json({
     ready: true,
-    runtime: 'TypeScript + Compromise.js + ONNX Xenova/all-MiniLM-L6-v2',
-    engine: 'FitMind MiniLM-L6-v2 Intent + Compromise.js POS/NER',
+    runtime: 'TypeScript + Compromise.js + ONNX Xenova/all-MiniLM-L6-v2 + Xenova/bert-base-NER',
+    engine: 'FitMind MiniLM Intent + BERT NER + Compromise.js POS',
     embedder: getLocalEmbedderStatus(),
+    ner: getLocalNerStatus(),
     vectorStore: vectorStore.getStats(),
     offline: true,
   });
@@ -138,8 +147,8 @@ app.post('/api/nlp/intent', async (req: Request, res: Response): Promise<void> =
   }
 });
 
-// Compromise.js NER inference endpoint (single text or batch texts, zero external API calls)
-app.post('/api/nlp/ner', (req: Request, res: Response): void => {
+// Local Xenova/bert-base-NER (ONNX) + Domain Fitness NER inference endpoint
+app.post('/api/nlp/ner', async (req: Request, res: Response): Promise<void> => {
   const { text, texts } = req.body ?? {};
   let inputList: string[] = [];
 
@@ -169,12 +178,69 @@ app.post('/api/nlp/ner', (req: Request, res: Response): void => {
     return;
   }
 
-  const results = extractNamedEntitiesBatch(inputList);
-  res.json({
-    engine: 'FitMind Compromise.js + Domain NER (TypeScript)',
-    entities: typeof text === 'string' ? results[0] || [] : undefined,
-    results,
-  });
+  try {
+    const results: ExtractedEntity[][] = [];
+
+    for (const rawText of inputList) {
+      const bertRaw = await extractBertTokens(rawText);
+      const bertEntities: ExtractedEntity[] = [];
+      let cursor = 0;
+
+      for (const b of bertRaw) {
+        const searchStart = Math.max(cursor, b.chunkOffset);
+        const span = locateBertSpanInText(rawText, b.tokens, searchStart);
+        if (!span) continue;
+        cursor = Math.max(cursor, span.end);
+
+        const cat =
+          b.entity_group === 'PER'
+            ? 'person'
+            : b.entity_group === 'ORG'
+            ? 'organization'
+            : b.entity_group === 'LOC'
+            ? 'location'
+            : 'miscellaneous';
+
+        const label =
+          b.entity_group === 'PER'
+            ? 'Person'
+            : b.entity_group === 'ORG'
+            ? 'Organization'
+            : b.entity_group === 'LOC'
+            ? 'Location'
+            : 'Miscellaneous Entity';
+
+        bertEntities.push({
+          text: span.exactText,
+          category: cat,
+          categoryLabel: label,
+          startOffset: span.start,
+          endOffset: span.end,
+          detectionMethod: 'bert_transformer_ner',
+          entityTag: `BERT-${b.entity_group}`,
+          confidence: Math.round(b.score * 100) / 100,
+        });
+      }
+
+      // Layer open-domain BERT NER with Compromise structural/lowercase NER and domain phrases
+      const combined = extractNamedEntities(rawText, bertEntities);
+      results.push(combined);
+    }
+
+    res.json({
+      engine: 'Xenova/bert-base-NER (ONNX) + Open-Domain & Fitness NER Layer',
+      entities: typeof text === 'string' ? results[0] || [] : undefined,
+      results,
+    });
+  } catch (err: unknown) {
+    // If BERT fails, fallback gracefully to Compromise
+    const results = extractNamedEntitiesBatch(inputList);
+    res.json({
+      engine: 'FitMind Compromise.js (Fallback)',
+      entities: typeof text === 'string' ? results[0] || [] : undefined,
+      results,
+    });
+  }
 });
 
 // ===== SQLite + sqlite-vec Vector Database (RAG) Endpoints =====
@@ -713,9 +779,12 @@ async function startServer() {
         'WARNING: GEMINI_API_KEY is not set. Create a .env file in the project root with GEMINI_API_KEY=your_key to enable AI Coach chat.'
       );
     }
-    // Warm local Xenova/all-MiniLM-L6-v2 ONNX embedder in background without delaying HTTP startup
+    // Warm local Xenova/all-MiniLM-L6-v2 and Xenova/bert-base-NER ONNX models in background
     void warmupLocalEmbedder().catch((err: unknown) => {
       console.warn('Local MiniLM warmup deferred:', err);
+    });
+    void warmupLocalNer().catch((err: unknown) => {
+      console.warn('Local BERT NER warmup deferred:', err);
     });
   });
 }

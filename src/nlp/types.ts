@@ -60,6 +60,10 @@ export type EntityCategory =
   | 'injury_limitation'
   | 'date_temporal'
   | 'cardinal_value'
+  | 'person'
+  | 'organization'
+  | 'location'
+  | 'miscellaneous'
   | 'named_entity_general';
 
 export interface ExtractedEntity {
@@ -68,9 +72,10 @@ export interface ExtractedEntity {
   categoryLabel: string;
   startOffset: number;
   endOffset: number;
-  detectionMethod: 'compromise_ner' | 'fitness_domain_rule' | 'fuzzy_gazetteer_ner';
+  detectionMethod: 'compromise_ner' | 'fitness_domain_rule' | 'fuzzy_gazetteer_ner' | 'bert_transformer_ner';
   entityTag?: string;
   normalizedValue?: string | number;
+  confidence?: number;
 }
 
 export interface TokenFeatureContribution {

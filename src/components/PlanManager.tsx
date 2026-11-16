@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Calendar,
   Clock,
@@ -50,7 +50,22 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
   const [editLevel, setEditLevel] = useState<ExperienceLevel | ''>(profile.experienceLevel || 'beginner');
   const [editEquipment, setEditEquipment] = useState<string[]>(profile.availableEquipment || ['Bodyweight']);
 
-  const activePlan = currentPlan || generatePersonalizedPlan({ profile });
+  const fallbackPlanKey = [
+    profile.primaryGoal,
+    profile.experienceLevel,
+    profile.trainingDaysPerWeek,
+    profile.sessionDurationMinutes,
+    (profile.availableEquipment || []).join('|'),
+    profile.injuriesOrLimitations || '',
+  ].join('::');
+
+  const fallbackPlan = useMemo(
+    () => generatePersonalizedPlan({ profile }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fallbackPlanKey]
+  );
+
+  const activePlan = currentPlan || fallbackPlan;
 
   useEffect(() => {
     setEditGoal(profile.primaryGoal || 'general_fitness');
@@ -97,6 +112,86 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
   };
 
   const currentSession = activePlan.sessions[selectedDayIndex] || activePlan.sessions[0];
+
+  const planScopeKey = currentPlan ? currentPlan.id : `default:${fallbackPlanKey}`;
+  const getSessionCompletionKey = (sessionId: string) => `${planScopeKey}:${sessionId}`;
+  const getExerciseCompletionKey = (sessionId: string, exerciseId: string) =>
+    `${planScopeKey}:${sessionId}:${exerciseId}`;
+
+  const completedSessionKeys = profile.completedSessionIds || [];
+  const completedExerciseKeys = profile.completedExerciseIds || [];
+
+  const isCurrentSessionCompleted = currentSession
+    ? completedSessionKeys.includes(getSessionCompletionKey(currentSession.id))
+    : false;
+
+  const currentSessionDoneExerciseCount = currentSession
+    ? currentSession.exercises.filter((ex) =>
+        completedExerciseKeys.includes(getExerciseCompletionKey(currentSession.id, ex.id))
+      ).length
+    : 0;
+
+  const totalDailyExercises = currentSession ? currentSession.exercises.length : 0;
+  const dailyProgressPercent =
+    totalDailyExercises > 0
+      ? Math.round((currentSessionDoneExerciseCount / totalDailyExercises) * 100)
+      : 0;
+
+  const handleToggleExerciseCompleted = (exerciseId: string) => {
+    if (!currentSession) return;
+    const exKey = getExerciseCompletionKey(currentSession.id, exerciseId);
+    const wasDone = completedExerciseKeys.includes(exKey);
+    const nextExerciseKeys = wasDone
+      ? completedExerciseKeys.filter((id) => id !== exKey)
+      : [...completedExerciseKeys, exKey];
+
+    const allSessionExercisesDone =
+      currentSession.exercises.length > 0 &&
+      currentSession.exercises.every((ex) =>
+        nextExerciseKeys.includes(getExerciseCompletionKey(currentSession.id, ex.id))
+      );
+
+    const sessionKey = getSessionCompletionKey(currentSession.id);
+    let nextSessionKeys = completedSessionKeys;
+    if (allSessionExercisesDone && !completedSessionKeys.includes(sessionKey)) {
+      nextSessionKeys = [...completedSessionKeys, sessionKey];
+    } else if (!allSessionExercisesDone && completedSessionKeys.includes(sessionKey)) {
+      nextSessionKeys = completedSessionKeys.filter((id) => id !== sessionKey);
+    }
+
+    onUpdateProfile({
+      ...profile,
+      completedExerciseIds: nextExerciseKeys,
+      completedSessionIds: nextSessionKeys,
+      completedSessionsCount: nextSessionKeys.length,
+      lastUpdated: new Date().toISOString(),
+    });
+  };
+
+  const handleToggleSessionCompleted = () => {
+    if (!currentSession) return;
+    const sessionKey = getSessionCompletionKey(currentSession.id);
+    const alreadyDone = completedSessionKeys.includes(sessionKey);
+    const sessionExerciseKeys = currentSession.exercises.map((ex) =>
+      getExerciseCompletionKey(currentSession.id, ex.id)
+    );
+
+    const nextSessionKeys = alreadyDone
+      ? completedSessionKeys.filter((id) => id !== sessionKey)
+      : [...completedSessionKeys, sessionKey];
+
+    const nextExerciseKeys = alreadyDone
+      ? completedExerciseKeys.filter((id) => !sessionExerciseKeys.includes(id))
+      : Array.from(new Set([...completedExerciseKeys, ...sessionExerciseKeys]));
+
+    onUpdateProfile({
+      ...profile,
+      completedExerciseIds: nextExerciseKeys,
+      completedSessionIds: nextSessionKeys,
+      completedSessionsCount: nextSessionKeys.length,
+      lastUpdated: new Date().toISOString(),
+    });
+  };
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-[#fbf8f2] px-4 py-8 sm:px-8 lg:px-12 text-[#19211c]">
@@ -247,39 +342,139 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
         <div className="flex flex-wrap items-center gap-2 border-b border-[#e8e1d3] pb-3">
           {activePlan.sessions.map((session, idx) => {
             const isSelected = idx === selectedDayIndex;
+            const isDone = completedSessionKeys.includes(getSessionCompletionKey(session.id));
             return (
               <button
                 key={session.id}
                 onClick={() => setSelectedDayIndex(idx)}
-                className={`py-2 px-4 rounded-lg text-xs font-medium transition-all ${
+                className={`inline-flex items-center space-x-1.5 py-2 px-4 rounded-lg text-xs font-medium transition-all ${
                   isSelected
                     ? 'bg-[#1f4d36] text-white font-semibold shadow-sm'
                     : 'text-[#576159] hover:bg-[#f4efe4] hover:text-[#19211c]'
                 }`}
               >
+                {isDone && (
+                  <Check
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      isSelected ? 'text-[#d2e3d7]' : 'text-[#1f4d36]'
+                    }`}
+                  />
+                )}
                 <span>{session.dayName}: {session.focus}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Exercise Cards Grid */}
+        {/* Daily Progress Bar & Exercise Cards Grid */}
         {currentSession && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#838e85]">
-            <span className="font-mono text-[11px] uppercase tracking-wider">
-              {currentSession.exercises.length} EXERCISES IN THIS SESSION · ~{currentSession.estimatedDurationMinutes} MINS
-            </span>
-            <span>2–3 Reps in Reserve (RPE 6–7)</span>
+          <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold block">
+                  DAILY TRAINING PROGRESS · {currentSession.dayName.toUpperCase()}
+                </span>
+                <p className="text-sm font-semibold text-[#19211c] mt-0.5">
+                  {currentSessionDoneExerciseCount} of {totalDailyExercises} exercises completed
+                  <span className="text-xs font-normal text-[#576159] ml-2">
+                    ({isCurrentSessionCompleted ? 'Session complete' : 'Complete all exercises to finish today’s session'})
+                  </span>
+                </p>
+              </div>
+              <span className="font-serif-editorial text-2xl font-bold text-[#1f4d36]">
+                {dailyProgressPercent}%
+              </span>
+            </div>
+
+            <div
+              className="h-2.5 w-full rounded-full bg-[#f4efe4] overflow-hidden"
+              role="progressbar"
+              aria-valuenow={dailyProgressPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Daily training progress"
+            >
+              <div
+                className="h-full rounded-full bg-[#1f4d36] transition-all duration-300"
+                style={{ width: `${dailyProgressPercent}%` }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {currentSession.exercises.map((ex, exIdx) => {
+                const isExDone = completedExerciseKeys.includes(
+                  getExerciseCompletionKey(currentSession.id, ex.id)
+                );
+                return (
+                  <button
+                    key={`chip-${ex.id}`}
+                    type="button"
+                    onClick={() => handleToggleExerciseCompleted(ex.id)}
+                    className={`inline-flex items-center space-x-1 rounded-md border px-2 py-0.5 text-[10px] font-mono transition-colors cursor-pointer ${
+                      isExDone
+                        ? 'border-[#d2e3d7] bg-[#eef4f0] text-[#1f4d36] font-semibold'
+                        : 'border-[#e8e1d3] bg-[#fbf8f2] text-[#7d887f] hover:border-[#1f4d36]/40'
+                    }`}
+                  >
+                    {isExDone && <Check className="h-3 w-3" />}
+                    <span>0{exIdx + 1}. {ex.name.split('(')[0].trim()}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#838e85]">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono text-[11px] uppercase tracking-wider">
+                {currentSessionDoneExerciseCount}/{currentSession.exercises.length} EXERCISES COMPLETED · ~{currentSession.estimatedDurationMinutes} MINS
+              </span>
+              <span className="text-[#d9d0bf]">·</span>
+              <span>2–3 Reps in Reserve (RPE 6–7)</span>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isCurrentSessionCompleted}
+              onClick={handleToggleSessionCompleted}
+              className={`inline-flex items-center space-x-2.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                isCurrentSessionCompleted
+                  ? 'border-[#1f4d36] bg-[#1f4d36] text-white shadow-sm'
+                  : 'border-[#d9d0bf] bg-white text-[#19211c] hover:border-[#1f4d36]'
+              }`}
+            >
+              <span
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  isCurrentSessionCompleted ? 'bg-white/25' : 'bg-[#e8e1d3]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-sm transition-transform ${
+                    isCurrentSessionCompleted ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              <span>Session Completed</span>
+              {isCurrentSessionCompleted && <Check className="h-3.5 w-3.5" />}
+            </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {currentSession.exercises.map((exercise, idx) => {
               const matchedFormVisual = findExerciseByTerm(exercise.name);
+              const isExerciseDone = completedExerciseKeys.includes(
+                getExerciseCompletionKey(currentSession.id, exercise.id)
+              );
               return (
               <div
                 key={exercise.id}
-                className="flex flex-col justify-between rounded-2xl border border-[#e8e1d3] bg-[#ffffff] overflow-hidden shadow-sm hover:border-[#1f4d36] transition-all group"
+                className={`flex flex-col justify-between rounded-2xl border bg-[#ffffff] overflow-hidden shadow-sm transition-all group ${
+                  isExerciseDone
+                    ? 'border-[#1f4d36] ring-1 ring-[#1f4d36]/20'
+                    : 'border-[#e8e1d3] hover:border-[#1f4d36]'
+                }`}
               >
                 {/* Visual Header Illustration Box */}
                 <div className="bg-[#eef4f0] p-5 text-center border-b border-[#e8e1d3]">
@@ -406,8 +601,8 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
                     </p>
                   </div>
 
-                  {/* Card Footer Link */}
-                  <div className="pt-2">
+                  {/* Card Footer Link & Exercise Completion Toggle */}
+                  <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#f4efe4]">
                     <button
                       onClick={() =>
                         onNavigateToChat(
@@ -418,6 +613,20 @@ export const PlanManager: React.FC<PlanManagerProps> = ({
                     >
                       <span>Technique guide</span>
                       <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleExerciseCompleted(exercise.id)}
+                      aria-pressed={isExerciseDone}
+                      className={`inline-flex items-center space-x-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-all cursor-pointer ${
+                        isExerciseDone
+                          ? 'border-[#1f4d36] bg-[#1f4d36] text-white shadow-sm'
+                          : 'border-[#d9d0bf] bg-[#fbf8f2] text-[#19211c] hover:border-[#1f4d36]'
+                      }`}
+                    >
+                      <Check className={`h-3 w-3 ${isExerciseDone ? 'opacity-100' : 'opacity-45'}`} />
+                      <span>{isExerciseDone ? 'Completed' : 'Mark Complete'}</span>
                     </button>
                   </div>
                 </div>

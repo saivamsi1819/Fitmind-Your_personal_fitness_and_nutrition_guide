@@ -144,12 +144,69 @@ function getTrimmedSpan(match: CompromiseOffsetMatch, sourceText: string): { sta
  * (Values, Units, Durations, Dates, People, Organizations, Places, Cardinals),
  * supplemented by non-overlapping fitness domain phrases and typo-tolerant fuzzy matching.
  */
-export function extractNamedEntities(text: string): ExtractedEntity[] {
+export function extractNamedEntities(text: string, seedEntities: ExtractedEntity[] = []): ExtractedEntity[] {
   if (!text || !text.trim()) return [];
 
   const nlp = ensureCompromiseConfigured();
   const doc = nlp(text);
-  const entities: ExtractedEntity[] = [];
+
+  // Give all BERT detections (PER, ORG, LOC, MISC) full top-level priority
+  const entities: ExtractedEntity[] = [...seedEntities];
+
+  // Upgrade multi-word domain compounds ONLY when a longer compound strictly contains a BERT-MISC
+  // modifier (e.g., "Romanian deadlifts" containing "Romanian", or "Greek yogurt" containing "Greek").
+  const domainGroups: Array<{ items: string[]; category: EntityCategory; label: string; tag: string }> = [
+    { items: INJURY_LIMITATIONS, category: 'injury_limitation', label: 'Injury / Safety Limitation', tag: 'INJURY' },
+    { items: EXERCISE_NAMES, category: 'exercise_name', label: 'Exercise Movement', tag: 'EXERCISE' },
+    { items: EQUIPMENT_ITEMS, category: 'equipment', label: 'Gym Equipment', tag: 'EQUIPMENT' },
+    { items: MUSCLE_GROUPS, category: 'muscle_body_part', label: 'Muscle / Joint Area', tag: 'ANATOMY' },
+    { items: FOOD_NUTRITION_ITEMS, category: 'dietary_nutrition', label: 'Dietary & Nutrition', tag: 'NUTRITION' },
+  ];
+
+  for (const group of domainGroups) {
+    const multiWordTerms = group.items.filter((p) => p.includes(' ') || p.includes('-')).sort((a, b) => b.length - a.length);
+    for (const phrase of multiWordTerms) {
+      const escapedPhrase = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`\\b${escapedPhrase}\\b`, 'gi');
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(text)) !== null) {
+        const mStart = match.index;
+        const mEnd = mStart + match[0].length;
+        const overlapping = entities.filter(
+          (e) =>
+            (mStart >= e.startOffset && mStart < e.endOffset) ||
+            (mEnd > e.startOffset && mEnd <= e.endOffset) ||
+            (mStart <= e.startOffset && mEnd >= e.endOffset)
+        );
+        if (
+          overlapping.length > 0 &&
+          overlapping.every(
+            (e) =>
+              e.entityTag === 'BERT-MISC' &&
+              e.startOffset >= mStart &&
+              e.endOffset <= mEnd &&
+              mEnd - mStart > e.endOffset - e.startOffset
+          )
+        ) {
+          // Replace the partial BERT-MISC modifier inside the longer multi-word fitness compound
+          for (const ov of overlapping) {
+            const idx = entities.indexOf(ov);
+            if (idx !== -1) entities.splice(idx, 1);
+          }
+          entities.push({
+            text: match[0],
+            category: group.category,
+            categoryLabel: group.label,
+            startOffset: mStart,
+            endOffset: mEnd,
+            detectionMethod: 'fitness_domain_rule',
+            entityTag: group.tag,
+            normalizedValue: match[0],
+          });
+        }
+      }
+    }
+  }
 
   const pushIfFree = (entity: ExtractedEntity) => {
     if (!overlapsExisting(entities, entity.startOffset, entity.endOffset)) {
@@ -246,19 +303,23 @@ export function extractNamedEntities(text: string): ExtractedEntity[] {
     });
   }
 
-  // 5. Compromise NER: People, Organizations & Geopolitical Places
-  const namedGroups: Array<{ matches: CompromiseOffsetMatch[]; label: string; tag: string }> = [
-    { matches: doc.people().json({ offset: true }) as CompromiseOffsetMatch[], label: 'Person', tag: 'PERSON' },
-    { matches: doc.organizations().json({ offset: true }) as CompromiseOffsetMatch[], label: 'Organization', tag: 'ORG' },
-    { matches: doc.places().json({ offset: true }) as CompromiseOffsetMatch[], label: 'Geopolitical Location', tag: 'GPE' },
+  // 5. Compromise NER: General People, Organizations & Locations (catches lowercase/informal names missed by cased BERT)
+  const namedGroups: Array<{ matches: CompromiseOffsetMatch[]; category: EntityCategory; label: string; tag: string }> = [
+    { matches: doc.people().json({ offset: true }) as CompromiseOffsetMatch[], category: 'person', label: 'Person', tag: 'PERSON' },
+    { matches: doc.organizations().json({ offset: true }) as CompromiseOffsetMatch[], category: 'organization', label: 'Organization', tag: 'ORG' },
+    { matches: doc.places().json({ offset: true }) as CompromiseOffsetMatch[], category: 'location', label: 'Location', tag: 'GPE' },
   ];
   for (const group of namedGroups) {
     for (const m of group.matches) {
       const span = getTrimmedSpan(m, text);
       if (!span) continue;
+      // Skip bare standalone honorifics like "Dr" / "Mr" when BERT already tagged the full name next to it
+      if (group.tag === 'PERSON' && /^(dr|mr|mrs|ms|miss|prof|sir|rev|sen|rep|gov)\.?$/i.test(span.exactText.trim())) {
+        continue;
+      }
       pushIfFree({
         text: span.exactText,
-        category: 'named_entity_general',
+        category: group.category,
         categoryLabel: group.label,
         startOffset: span.start,
         endOffset: span.end,
@@ -289,15 +350,7 @@ export function extractNamedEntities(text: string): ExtractedEntity[] {
     }
   }
 
-  // 7. Fitness Domain Phrases via Compromise .match() (longest-first so compound terms stay intact)
-  const domainGroups: Array<{ items: string[]; category: EntityCategory; label: string; tag: string }> = [
-    { items: INJURY_LIMITATIONS, category: 'injury_limitation', label: 'Injury / Safety Limitation', tag: 'INJURY' },
-    { items: EXERCISE_NAMES, category: 'exercise_name', label: 'Exercise Movement', tag: 'EXERCISE' },
-    { items: EQUIPMENT_ITEMS, category: 'equipment', label: 'Gym Equipment', tag: 'EQUIPMENT' },
-    { items: MUSCLE_GROUPS, category: 'muscle_body_part', label: 'Muscle / Joint Area', tag: 'ANATOMY' },
-    { items: FOOD_NUTRITION_ITEMS, category: 'dietary_nutrition', label: 'Dietary & Nutrition', tag: 'NUTRITION' },
-  ];
-
+  // 7. Fitness Domain Phrases (longest-first on unclaimed spans so general names like "Condoleezza Rice" are untouched)
   for (const group of domainGroups) {
     const sortedTerms = [...group.items].sort((a, b) => b.length - a.length);
     for (const phrase of sortedTerms) {
@@ -372,5 +425,59 @@ export function extractNamedEntities(text: string): ExtractedEntity[] {
  * Extracts named entities across multiple input strings synchronously via Compromise.js NER.
  */
 export function extractNamedEntitiesBatch(texts: string[]): ExtractedEntity[][] {
+  return texts.map((t) => extractNamedEntities(t));
+}
+
+/**
+ * Asynchronously extracts named entities using the server's local Xenova/bert-base-NER
+ * deep-learning token classification pipeline (/api/nlp/ner), layered with domain fitness entities.
+ * Gracefully falls back to synchronous Compromise NER if the server endpoint is unreachable.
+ */
+export async function extractNamedEntitiesAsync(text: string): Promise<ExtractedEntity[]> {
+  if (!text || !text.trim()) return [];
+
+  try {
+    const res = await fetch('/api/nlp/ner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as { entities?: ExtractedEntity[] };
+      if (Array.isArray(data?.entities)) {
+        return data.entities;
+      }
+    }
+  } catch {
+    // Fallback to local synchronous engine if backend is offline
+  }
+
+  return extractNamedEntities(text);
+}
+
+/**
+ * Batch async NER extraction via /api/nlp/ner.
+ */
+export async function extractNamedEntitiesBatchAsync(texts: string[]): Promise<ExtractedEntity[][]> {
+  if (!texts || texts.length === 0) return [];
+
+  try {
+    const res = await fetch('/api/nlp/ner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts }),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as { results?: ExtractedEntity[][] };
+      if (Array.isArray(data?.results) && data.results.length === texts.length) {
+        return data.results;
+      }
+    }
+  } catch {
+    // Fallback
+  }
+
   return texts.map((t) => extractNamedEntities(t));
 }

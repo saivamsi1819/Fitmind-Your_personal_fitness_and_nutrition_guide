@@ -1,7 +1,7 @@
 import { FitnessProfile, NlpAnalysisResult } from '../types';
 import { preprocessText } from './modules/preprocessing';
 import { tagPartsOfSpeech } from './modules/posTagger';
-import { extractNamedEntities } from './modules/ner';
+import { extractNamedEntities, extractNamedEntitiesAsync } from './modules/ner';
 import { intentClassifier, classifyIntentAsync } from './modules/intentClassifier';
 import { extractStructuredSlots } from './modules/slotExtractor';
 
@@ -11,7 +11,7 @@ import { extractStructuredSlots } from './modules/slotExtractor';
  * Executes the unified FitMind NLP pipeline:
  * 1. Text preprocessing & negation-preserving tokenization.
  * 2. Part-of-Speech (POS) tagging via Compromise.js.
- * 3. Named Entity Recognition (NER) via Compromise.js + Fitness Domain Lexicons.
+ * 3. Deep-Learning Named Entity Recognition (NER) via Xenova/bert-base-NER + Domain Layer.
  * 4. Xenova/all-MiniLM-L6-v2 (384-d Sentence Embedding) + Cosine Similarity / Softmax Linear Head intent classification (zero external APIs).
  * 5. Structured slot extraction with provenance tracking.
  */
@@ -20,7 +20,7 @@ export async function analyzeTextAsync(text: string, profile?: FitnessProfile): 
 
   const preprocessing = preprocessText(text);
   const pos = tagPartsOfSpeech(preprocessing.normalizedText || text);
-  const entities = extractNamedEntities(text);
+  const entities = await extractNamedEntitiesAsync(text);
   const intent = await classifyIntentAsync(text);
   const structuredSlots = extractStructuredSlots(text, intent, entities, profile);
 

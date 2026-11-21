@@ -72,7 +72,6 @@ export const Header: React.FC<HeaderProps> = ({
             { id: 'visual-guide', label: 'Visual Guide' },
             { id: 'nlp-lab', label: 'NLP Lab' },
             { id: 'library', label: 'Library' },
-            { id: 'demo', label: 'Demo Mode' },
             { id: 'test-suite', label: 'Test Suite' },
             { id: 'profile', label: 'Profile' },
           ].map((tab) => {
@@ -150,7 +149,6 @@ export const Header: React.FC<HeaderProps> = ({
             { id: 'visual-guide', label: 'Equipment & Form Visual Guide' },
             { id: 'nlp-lab', label: 'NLP Laboratory' },
             { id: 'library', label: 'Document Library' },
-            { id: 'demo', label: 'Demonstration Mode' },
             { id: 'test-suite', label: 'Validation Test Suite' },
             { id: 'profile', label: 'Fitness Profile' },
           ].map((tab) => (

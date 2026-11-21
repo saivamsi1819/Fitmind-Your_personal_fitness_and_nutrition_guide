@@ -17,12 +17,9 @@ import {
   ChevronUp,
   MessageSquare,
   FileCode,
-  BarChart3,
 } from 'lucide-react';
 import { FitnessProfile, NlpAnalysisResult } from '../types';
 import { analyzeText, analyzeTextAsync } from '../nlp/pipeline';
-import { runEvaluationAsync, EvaluationSnapshot } from '../nlp/modules/evaluator';
-import { runLinguisticBenchmark, LinguisticSuiteSummary } from '../nlp/modules/linguisticBenchmark';
 import { TRAINING_SAMPLES } from '../nlp/data/trainingData';
 
 interface NlpLabViewProps {
@@ -33,10 +30,10 @@ interface NlpLabViewProps {
 
 const EXAMPLE_QUERIES = [
   'Build a 4-day hypertrophy program with 20 kg dumbbells',
+  'Barack Obama met Sundar Pichai at Google headquarters in Mountain View, California.',
+  'Vamsi and Priya Sharma presented Windows 11 at Stanford University in London.',
+  'Dr. Stuart McGill at ACSM recommends Romanian deadlifts with 20 kg dumbbells in London',
   'I have sharp lower back pain and cannot do heavy deadlifts',
-  'How do I shed belly weight effectively without losing strength?',
-  'Where should my elbows flare during a flat bench press?',
-  'What does the scientific literature say about hypertrophy rep ranges?',
   'What is the capital city of France and its population?',
 ];
 
@@ -53,12 +50,8 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
   );
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [activePanel, setActivePanel] = useState<
-    'preprocessing' | 'pos' | 'ner' | 'intent' | 'slots' | 'evaluation'
+    'preprocessing' | 'pos' | 'ner' | 'intent' | 'slots'
   >('intent');
-  const [evalSnapshot, setEvalSnapshot] = useState<EvaluationSnapshot | null>(null);
-  const [lingSnapshot, setLingSnapshot] = useState<LinguisticSuiteSummary | null>(null);
-  const [isEvaluating, setIsEvaluating] = useState(false);
-  const [showMisclassifiedOnly, setShowMisclassifiedOnly] = useState(false);
 
   /**
    * Executes the full NLP pipeline using local ONNX Xenova/all-MiniLM-L6-v2 intent classification
@@ -75,34 +68,10 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
     }
   };
 
-  /**
-   * Loads held-out intent classifier evaluation and linguistic extraction benchmarks.
-   */
-  const loadBenchmarks = async () => {
-    setIsEvaluating(true);
-    try {
-      const [ev, ling] = await Promise.all([
-        runEvaluationAsync(),
-        Promise.resolve(runLinguisticBenchmark()),
-      ]);
-      setEvalSnapshot(ev);
-      setLingSnapshot(ling);
-    } finally {
-      setIsEvaluating(false);
-    }
-  };
-
   // Ensure initial analysis runs MiniLM classifier on mount
   useEffect(() => {
     void executeAnalysis(inputText);
   }, []);
-
-  // Compute held-out metrics lazily when opening Panel 6
-  useEffect(() => {
-    if (activePanel === 'evaluation' && (!evalSnapshot || !lingSnapshot) && !isEvaluating) {
-      void loadBenchmarks();
-    }
-  }, [activePanel, evalSnapshot, lingSnapshot, isEvaluating]);
 
   const handleAnalyze = () => {
     void executeAnalysis(inputText);
@@ -158,7 +127,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                   Explainable NLP Laboratory
                 </h1>
                 <p className="mt-0.5 text-xs text-[#576159]">
-                  Inspect text normalization, Compromise.js POS &amp; NER, Xenova/all-MiniLM-L6-v2 sentence embedding intent classification, and structured slots
+                  Inspect text normalization, Compromise.js POS, open-domain Xenova/bert-base-NER + domain entities, Xenova/all-MiniLM-L6-v2 intent classification, and structured slots
                 </p>
               </div>
             </div>
@@ -178,7 +147,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             rows={3}
-            placeholder="Type any fitness question, workout query, or out-of-domain sentence..."
+            placeholder="Type any sentence — people's names, companies, cities, events, or fitness queries..."
             className="mt-2 w-full rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3 text-xs text-[#19211c] placeholder-[#7d887f] focus:border-[#1f4d36] focus:outline-none focus:ring-1 focus:ring-[#1f4d36]"
           />
 
@@ -212,7 +181,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                 className="flex items-center space-x-1.5 rounded-full bg-[#1f4d36] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#163827] transition-opacity disabled:opacity-40"
               >
                 <Play className="h-3 w-3 fill-current" />
-                <span>{isAnalyzing ? 'Running MiniLM...' : 'Execute NLP Pipeline'}</span>
+                <span>{isAnalyzing ? 'Running Local Models...' : 'Execute NLP Pipeline'}</span>
               </button>
 
               <button
@@ -244,7 +213,6 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
             { id: 'ner', label: '3. Named Entities (NER)', icon: Cpu },
             { id: 'pos', label: '4. Part-of-Speech Tagging', icon: Terminal },
             { id: 'preprocessing', label: '5. Preprocessing & Tokens', icon: FileCode },
-            { id: 'evaluation', label: '6. Benchmarks & Confusion Matrix', icon: BarChart3 },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activePanel === tab.id;
@@ -524,7 +492,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                       <span>Named Entity Recognition (NER)</span>
                     </h2>
                     <p className="text-[11px] text-[#576159]">
-                      Multi-layer pure-TypeScript NER combining contextual quantity/temporal rules, custom fitness lexicons, and fuzzy Levenshtein typo tolerance
+                      Open-domain deep-learning NER via local <code className="text-[#1f4d36]">Xenova/bert-base-NER</code> (People, Organizations, Locations, Misc) + Compromise.js general/quantitative NER + optional fitness lexicon layer
                     </p>
                   </div>
                   <span className="text-xs text-[#1f4d36] font-bold">
@@ -534,7 +502,7 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
 
                 {analysisResult.entities.length === 0 ? (
                   <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-6 text-center text-xs text-[#576159]">
-                    No discrete entities detected in this sentence. Try including specific exercises (e.g. "squat"), equipment ("dumbbells"), weights ("20 kg"), or body parts ("shoulders").
+                    No discrete entities detected in this sentence. Try typing people&apos;s names (e.g. &quot;Sundar Pichai&quot;), organizations (&quot;Google&quot;), locations (&quot;London&quot;), events (&quot;Nobel Prize&quot;), quantities (&quot;20 kg&quot;), or exercises.
                   </div>
                 ) : (
                   <>
@@ -567,6 +535,8 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                                   className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 mx-0.5 text-xs font-semibold ${
                                     isInjury
                                       ? 'bg-red-50 border-red-200 text-red-900'
+                                      : ent.detectionMethod === 'bert_transformer_ner'
+                                      ? 'bg-purple-50 border-purple-200 text-purple-900'
                                       : ent.detectionMethod === 'compromise_ner'
                                       ? 'bg-blue-50 border-blue-200 text-blue-900'
                                       : ent.detectionMethod === 'fuzzy_gazetteer_ner'
@@ -616,14 +586,18 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                               <td className="p-2.5">
                                 <span
                                   className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                                    ent.detectionMethod === 'compromise_ner'
+                                    ent.detectionMethod === 'bert_transformer_ner'
+                                      ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                                      : ent.detectionMethod === 'compromise_ner'
                                       ? 'bg-blue-50 text-blue-800 border border-blue-200'
                                       : ent.detectionMethod === 'fuzzy_gazetteer_ner'
                                       ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                       : 'bg-[#eef4f0] text-[#1f4d36] border border-[#d2e3d7]'
                                   }`}
                                 >
-                                  {ent.detectionMethod === 'compromise_ner'
+                                  {ent.detectionMethod === 'bert_transformer_ner'
+                                    ? `Xenova/bert-base-NER (${ent.entityTag}${ent.confidence !== undefined ? ` · ${Math.round(ent.confidence * 100)}%` : ''})`
+                                    : ent.detectionMethod === 'compromise_ner'
                                     ? `Compromise.js NER (${ent.entityTag || 'NER'})`
                                     : ent.detectionMethod === 'fuzzy_gazetteer_ner'
                                     ? `Fuzzy Typo Recovery → ${ent.normalizedValue}`
@@ -641,10 +615,10 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                 <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-4 text-xs space-y-1.5 text-[#576159]">
                   <span className="font-bold text-[#19211c] flex items-center space-x-1.5">
                     <Info className="h-3.5 w-3.5 text-[#1f4d36]" />
-                    <span>Compromise.js + Domain Fitness NER Architecture:</span>
+                    <span>Open-Domain Xenova/bert-base-NER + Hybrid Layer Architecture:</span>
                   </span>
                   <p>
-                    Compromise.js extracts standard linguistic entities—quantities (&quot;20 kg&quot;), durations (&quot;45 minutes&quot;), training frequencies (&quot;4-day&quot;), dates, people, organizations, places, and cardinals—layered with longest-first fitness lexicons and Levenshtein typo recovery offline with zero external API calls.
+                    Local ONNX <code className="text-[#1f4d36]">Xenova/bert-base-NER</code> runs unrestricted across any topic to classify People (<code className="text-[#1f4d36]">PER</code>), Organizations (<code className="text-[#1f4d36]">ORG</code>), Locations (<code className="text-[#1f4d36]">LOC</code>), and Miscellaneous proper nouns (<code className="text-[#1f4d36]">MISC</code>) with full BIO WordPiece subword reconstruction and confidence scores. Compromise.js complements it with lowercase name fallback and numeric/temporal parsing, while fitness lexicons and Levenshtein typo recovery add optional domain tags — 100% offline in project <code className="text-[#1f4d36]">.cache/</code>.
                   </p>
                 </div>
               </div>
@@ -822,189 +796,6 @@ export const NlpLabView: React.FC<NlpLabViewProps> = ({
                 </div>
               </div>
             )}
-
-            {/* PANEL 6: HELD-OUT EVALUATION & CONFUSION MATRIX */}
-            {activePanel === 'evaluation' && evalSnapshot && lingSnapshot && (
-              <div className="rounded-2xl border border-[#e8e1d3] bg-[#ffffff] p-5 space-y-6 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8e1d3] pb-3">
-                  <div>
-                    <h2 className="font-serif-editorial text-base font-bold text-[#19211c] flex items-center space-x-2">
-                      <BarChart3 className="h-4 w-4 text-[#1f4d36]" />
-                      <span>Held-Out Model Evaluation & Error Analysis</span>
-                    </h2>
-                    <p className="text-[11px] text-[#576159]">
-                      Live un-hardcoded evaluation across {evalSnapshot.metrics.testCount} held-out intent samples and {lingSnapshot.totalTests} linguistic extraction tests
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => void loadBenchmarks()}
-                    disabled={isEvaluating}
-                    className="rounded-full border border-[#d9d0bf] bg-[#fbf8f2] px-3 py-1 text-xs font-medium text-[#19211c] hover:bg-[#f4efe4] transition-colors disabled:opacity-40"
-                  >
-                    {isEvaluating ? 'Evaluating...' : 'Re-compute metrics'}
-                  </button>
-                </div>
-
-                {/* Top KPI Summary Cards */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
-                      Held-Out Accuracy
-                    </span>
-                    <p className="font-serif-editorial text-2xl font-bold text-[#1f4d36] mt-0.5">
-                      {(evalSnapshot.metrics.accuracy * 100).toFixed(1)}%
-                    </p>
-                    <span className="text-[11px] text-[#838e85] font-mono">
-                      n = {evalSnapshot.metrics.testCount} unseen queries
-                    </span>
-                  </div>
-                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
-                      Macro-Averaged F1
-                    </span>
-                    <p className="font-serif-editorial text-2xl font-bold text-[#19211c] mt-0.5">
-                      {evalSnapshot.metrics.macroF1.toFixed(3)}
-                    </p>
-                    <span className="text-[11px] text-[#838e85] font-mono">
-                      P: {evalSnapshot.metrics.macroPrecision.toFixed(2)} · R: {evalSnapshot.metrics.macroRecall.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
-                      Linguistic Extraction
-                    </span>
-                    <p className="font-serif-editorial text-2xl font-bold text-[#1f4d36] mt-0.5">
-                      {lingSnapshot.passedTests}/{lingSnapshot.totalTests}
-                    </p>
-                    <span className="text-[11px] text-[#838e85] font-mono">
-                      {(lingSnapshot.accuracy * 100).toFixed(0)}% pass (POS, NER, Slots)
-                    </span>
-                  </div>
-                  <div className="rounded-xl border border-[#e8e1d3] bg-[#fbf8f2] p-3.5">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#ad5733] font-semibold">
-                      Model Architecture
-                    </span>
-                    <p className="font-serif-editorial text-lg font-bold text-[#19211c] mt-0.5">
-                      MiniLM-L6-v2
-                    </p>
-                    <span className="text-[11px] text-[#838e85] font-mono">
-                      384-d · {TRAINING_SAMPLES.length} train samples (12×80)
-                    </span>
-                  </div>
-                </div>
-
-                {/* Per-Class Precision / Recall / F1 */}
-                <div>
-                  <h4 className="text-xs font-bold text-[#19211c] mb-2">
-                    Per-Class Held-Out Metrics:
-                  </h4>
-                  <div className="overflow-x-auto rounded-xl border border-[#e8e1d3]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#fbf8f2] text-[#576159] uppercase text-[10px] font-mono">
-                        <tr>
-                          <th className="p-2.5">Intent Class</th>
-                          <th className="p-2.5">Precision</th>
-                          <th className="p-2.5">Recall</th>
-                          <th className="p-2.5">F1-Score</th>
-                          <th className="p-2.5">Support</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#e8e1d3] text-[#19211c]">
-                        {Object.entries(evalSnapshot.metrics.perClassMetrics)
-                          .filter(([, m]) => m.support > 0)
-                          .sort((a, b) => b[1].f1 - a[1].f1)
-                          .map(([cls, m]) => (
-                            <tr key={cls} className="hover:bg-[#fbf8f2]">
-                              <td className="p-2.5 font-mono text-[#1f4d36] font-semibold">{cls}</td>
-                              <td className="p-2.5 font-mono">{m.precision.toFixed(2)}</td>
-                              <td className="p-2.5 font-mono">{m.recall.toFixed(2)}</td>
-                              <td className="p-2.5 font-mono font-bold">{m.f1.toFixed(2)}</td>
-                              <td className="p-2.5 font-mono text-[#576159]">{m.support}</td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Confusion Matrix (Compact Non-Zero Cells) */}
-                <div>
-                  <h4 className="text-xs font-bold text-[#19211c] mb-2">
-                    Observed Confusion Pairs (True → Predicted):
-                  </h4>
-                  <div className="flex flex-wrap gap-2">
-                    {Object.entries(evalSnapshot.metrics.confusionMatrix).flatMap(([trueCls, preds]) =>
-                      Object.entries(preds).map(([predCls, count]) => {
-                        const isDiag = trueCls === predCls;
-                        return (
-                          <span
-                            key={`${trueCls}-${predCls}`}
-                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono ${
-                              isDiag
-                                ? 'bg-[#eef4f0] border-[#d2e3d7] text-[#1f4d36]'
-                                : 'bg-[#fff5f5] border-[#fecaca] text-[#991b1b]'
-                            }`}
-                          >
-                            {trueCls} → {predCls}: <strong>{count}</strong>
-                          </span>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                {/* Held-Out Sample Inspection & Error Analysis */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-xs font-bold text-[#19211c]">
-                      Held-Out Query Trace ({showMisclassifiedOnly ? 'Misclassified Only' : 'All Samples'}):
-                    </h4>
-                    <button
-                      onClick={() => setShowMisclassifiedOnly(!showMisclassifiedOnly)}
-                      className="text-xs font-medium text-[#1f4d36] hover:underline"
-                    >
-                      {showMisclassifiedOnly ? 'Show all 24 samples' : 'Filter misclassified only'}
-                    </button>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-[#e8e1d3]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="sticky top-0 bg-[#fbf8f2] text-[#576159] uppercase text-[10px] font-mono">
-                        <tr>
-                          <th className="p-2.5">Query</th>
-                          <th className="p-2.5">True Intent</th>
-                          <th className="p-2.5">Predicted</th>
-                          <th className="p-2.5">Conf</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#e8e1d3]">
-                        {evalSnapshot.sampleResults
-                          .filter((r) => !showMisclassifiedOnly || !r.isCorrect)
-                          .map((r) => (
-                            <tr key={r.id} className={r.isCorrect ? 'bg-white' : 'bg-[#fffaf0]'}>
-                              <td className="p-2.5 max-w-md text-[#19211c]">
-                                <span className="font-mono text-[10px] text-[#838e85] mr-1.5">
-                                  [{r.testType || 'std'}]
-                                </span>
-                                {r.text}
-                              </td>
-                              <td className="p-2.5 font-mono text-[#576159]">{r.trueIntent}</td>
-                              <td
-                                className={`p-2.5 font-mono font-semibold ${
-                                  r.isCorrect ? 'text-[#1f4d36]' : 'text-[#ad5733]'
-                                }`}
-                              >
-                                {r.predictedIntent}
-                              </td>
-                              <td className="p-2.5 font-mono">{(r.confidence * 100).toFixed(0)}%</td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            )}
-
           </div>
         )}
       </div>

@@ -34,6 +34,9 @@ export interface FitnessProfile {
   dietaryPreferences: string[]; // e.g. ['High Protein', 'Vegetarian', 'Vegan', 'Keto', 'Omnivore', 'Gluten-Free']
   sleepHoursPerNight?: string; // e.g. '7-8 hours', '< 6 hours'
   energyRecoveryNotes?: string;
+  completedSessionsCount?: number;
+  completedSessionIds?: string[];
+  completedExerciseIds?: string[];
   lastUpdated?: string;
 }
 
@@ -61,8 +64,7 @@ export type ActiveTab =
   | 'library'
   | 'plan'
   | 'visual-guide'
-  | 'test-suite'
-  | 'demo';
+  | 'test-suite';
 
 export interface ExerciseItem {
   id: string;
